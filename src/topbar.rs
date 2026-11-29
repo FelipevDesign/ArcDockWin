@@ -171,6 +171,7 @@ enum Kind {
     Event,
     Battery,
     Notify,
+    Volume,
 }
 
 /// Glifo do botão da área de trabalho (TVMonitor; existe na Fluent Icons e na MDL2 Assets).
@@ -772,6 +773,12 @@ impl Bar {
                     }
                 }
             }
+            Module::Volume => {
+                let state = AUDIO.with(|a| a.try_borrow().ok().and_then(|a| a.as_ref().and_then(|a| a.state())));
+                if let Some(st) = state {
+                    self.glyph_item(&mut items, 0.0, Kind::Volume, &[(volume_glyph(st), 1.0)]);
+                }
+            }
             Module::Notify => {
                 let dnd = crate::topextra::dnd() == Some(true);
                 let g = if dnd { 0xE708 } else { 0xEA8F };
@@ -1211,6 +1218,7 @@ fn panel_for(kind: Kind) -> Option<(&'static str, fn() -> Box<dyn PanelContent>)
         Kind::Weather => ("weather", || Box::new(crate::topextra::WeatherPanel::new())),
         Kind::Event => ("agenda", || Box::new(crate::topextra::AgendaPanel::new())),
         Kind::Battery => ("battery", || Box::new(crate::topextra::BatteryPanel)),
+        Kind::Volume => ("volume", || Box::new(crate::volume::VolumePanel::new())),
         Kind::Tray(_) | Kind::Desktop | Kind::Keyboard | Kind::Tool(_) | Kind::Notify => return None,
     })
 }
@@ -1371,6 +1379,8 @@ pub fn item_screen_rect(m: Module) -> Option<RECT> {
                     | (Module::Event, Kind::Event)
                     | (Module::Weather, Kind::Weather)
                     | (Module::Battery, Kind::Battery)
+                    | (Module::Shot, Kind::Shot)
+                    | (Module::Tools, Kind::Tool(_))
             )
         })?;
         b.item_rect(kind)
@@ -1399,6 +1409,8 @@ pub fn settings_changed() {
     update_keyboard();
     update_space();
     update_focus_app();
+    // Ferramentas ligadas ou desligadas na barra: entram ou saem do dock.
+    crate::apply_settings(false);
     SLOW_TICKS.set(0);
     slow_tick();
     for_bars(|b| {
@@ -1620,6 +1632,19 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 }
                 LRESULT(0)
             }
+            // Botão do meio no volume: silencia ou volta o som.
+            WM_MBUTTONUP => {
+                if with_bar(hwnd, |b| b.hit(mouse_x(lp))).flatten() == Some(Kind::Volume) {
+                    AUDIO.with(|a| {
+                        if let Ok(a) = a.try_borrow()
+                            && let Some(a) = a.as_ref()
+                        {
+                            a.toggle_mute();
+                        }
+                    });
+                }
+                LRESULT(0)
+            }
             WM_RBUTTONUP => {
                 tray_click(hwnd, lp, TrayButton::Right);
                 LRESULT(0)
@@ -1642,7 +1667,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     crate::keyboard::cycle(steps < 0.0);
                     update_keyboard();
                 }
-                if hit == Some(Kind::Control) {
+                if hit == Some(Kind::Control) || hit == Some(Kind::Volume) {
                     AUDIO.with(|a| {
                         if let Ok(a) = a.try_borrow()
                             && let Some(a) = a.as_ref()
@@ -1699,10 +1724,26 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                         }
                     });
                 }
+                // O ícone do volume acompanha o nível e o mudo.
+                if config::module_on(Module::Volume) {
+                    relayout_all();
+                }
                 panel::notify(msg, wp.0);
                 LRESULT(0)
             }
             crate::topextra::WM_EXTRA => {
+                // Texto lido da tela: aviso embaixo da captura (ou do menu, sem ela).
+                if wp.0 == 4
+                    && let Some(result) = crate::topextra::take_ocr_result()
+                {
+                    let rect = item_screen_rect(Module::Shot)
+                        .or_else(|| item_screen_rect(Module::Tools))
+                        .or_else(|| item_screen_rect(Module::Menu));
+                    if let Some(rect) = rect {
+                        panel::close();
+                        panel::toggle("ocr", rect, move || Box::new(crate::topextra::OcrNotice { result: result.clone() }));
+                    }
+                }
                 for_bars(|b| {
                     b.relayout();
                     b.redraw();

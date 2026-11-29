@@ -297,6 +297,8 @@ pub enum Module {
     Battery,
     /// Central de notificações (Win+N), com o número de avisos.
     Notify,
+    /// Volume: clique abre o som, a roda muda, o botão do meio silencia.
+    Volume,
 }
 
 /// Zona da barra: a ordem dos módulos vale dentro de cada uma.
@@ -329,7 +331,7 @@ impl Zone {
 }
 
 impl Module {
-    pub const ALL: [Module; 17] = [
+    pub const ALL: [Module; 18] = [
         // Os da esquerda antes do CPU/RAM: com a mesma ordem gravada, o índice decide.
         Module::Menu,
         Module::App,
@@ -348,6 +350,7 @@ impl Module {
         Module::Event,
         Module::Battery,
         Module::Notify,
+        Module::Volume,
     ];
 
     fn key(self) -> &'static str {
@@ -369,6 +372,7 @@ impl Module {
             Module::Event => "event",
             Module::Battery => "battery",
             Module::Notify => "notify",
+            Module::Volume => "volume",
         }
     }
 
@@ -392,6 +396,7 @@ impl Module {
             Module::Event => "Próximo compromisso",
             Module::Battery => "Bateria",
             Module::Notify => "Notificações",
+            Module::Volume => "Volume",
         }
     }
 
@@ -425,7 +430,7 @@ impl Module {
             Module::Claude | Module::Codex | Module::Keyboard => (Zone::Right, 0),
             Module::Menu | Module::App | Module::Space => (Zone::Left, 0),
             Module::Event => (Zone::Center, 1),
-            Module::Tools | Module::Shot | Module::Weather | Module::Battery => (Zone::Right, 0),
+            Module::Tools | Module::Shot | Module::Weather | Module::Battery | Module::Volume => (Zone::Right, 0),
             // Na ponta direita, como no macOS.
             Module::Notify => (Zone::Right, 99),
         }

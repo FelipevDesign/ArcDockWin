@@ -52,7 +52,15 @@ pub fn enabled() -> Vec<&'static str> {
         .filter(|(_, k)| extras::on(k))
         .map(|(s, _)| *s)
         .filter(|s| *s != MUSIC && (*s != SHELF || (!shelf().is_empty() && !crate::droptarget::dragging())))
+        // Com as ferramentas na barra do topo, elas saem do dock (a prateleira fica: é nela
+        // que se soltam os arquivos).
+        .filter(|s| *s == SHELF || !in_topbar())
         .collect()
+}
+
+/// As ferramentas estão na barra do topo (barra ligada e módulo Ferramentas ligado).
+pub fn in_topbar() -> bool {
+    crate::config::topbar_enabled() && crate::config::module_on(crate::config::Module::Tools)
 }
 
 pub fn is_tool(source: &str) -> bool {

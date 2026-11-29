@@ -15,7 +15,6 @@ use crate::bluetooth::BluetoothPanel;
 use crate::brightness;
 use crate::media::{self, Action};
 use crate::panel::{Card, Event, PanelContent, Tile, Widget, glyph};
-use crate::power::PowerPanel;
 use crate::status::{self, Net};
 use crate::volume::VolumePanel;
 use crate::wifi::WifiPanel;
@@ -65,7 +64,8 @@ pub struct ControlCenter {
     wifi: WifiPanel,
     bt: BluetoothPanel,
     volume: VolumePanel,
-    power: PowerPanel,
+    /// Energia: bateria e modo de energia (desligar e reiniciar ficam no menu do sistema).
+    power: crate::topextra::BatteryPanel,
     /// Rede cabeada (só quando não há Wi‑Fi).
     wired: Net,
 }
@@ -109,7 +109,7 @@ impl ControlCenter {
         let wired = if wifi.summary().0 { Net::None } else { status::network(&status::Wlan::open()) };
         media::refresh(None);
         brightness::refresh();
-        Self { view: View::Main, wifi, bt: BluetoothPanel::new(), volume: VolumePanel::new(), power: PowerPanel, wired }
+        Self { view: View::Main, wifi, bt: BluetoothPanel::new(), volume: VolumePanel::new(), power: crate::topextra::BatteryPanel, wired }
     }
 
     fn sub(&mut self) -> &mut dyn PanelContent {
@@ -171,9 +171,10 @@ impl ControlCenter {
             let sub = if on { "Ligado" } else { "Desligado" };
             cards.push(Card::Tile(Tile { glyph: 0xE708, title: "Não incomodar".into(), sub: sub.into(), on, toggle: DND, open: DND }));
         }
+        let mode = crate::topextra::power_mode_name();
         let (g, sub) = match status::battery() {
             Some(b) => (battery_glyph(&b), format!("Bateria {}%", b.percent)),
-            None => (GLYPH_POWER, "Desligar, reiniciar…".into()),
+            None => (GLYPH_POWER, mode.unwrap_or_else(|| "Modo de energia".into())),
         };
         cards.push(Card::Tile(Tile { glyph: g, title: "Energia".into(), sub, on: false, toggle: POWER, open: POWER }));
 

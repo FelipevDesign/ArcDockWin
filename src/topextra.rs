@@ -802,47 +802,225 @@ fn computer_name() -> String {
 // Captura de tela
 
 const SHOT_AREA: u32 = 1;
-const SHOT_WINDOW: u32 = 2;
-const SHOT_FULL: u32 = 3;
-const SHOT_VIDEO: u32 = 4;
+const SHOT_FULL: u32 = 2;
+const SHOT_VIDEO: u32 = 3;
+const SHOT_TEXT: u32 = 4;
 const SHOT_APP: u32 = 5;
 
+/// Captura pela ferramenta do próprio Windows. Cada opção usa o atalho que abre direto no
+/// modo certo (o endereço ms-screenclip abria sempre no último modo usado).
 pub struct ShotPanel;
 
 impl PanelContent for ShotPanel {
     fn width(&self) -> f32 {
-        230.0
+        250.0
     }
     fn build(&mut self) -> Vec<Widget> {
-        let row = |id, g: u16, t: &str| Widget::Row { id, glyph: Some(g), text: t.into(), sub: None, selected: false };
+        let row = |id, g: u16, t: &str, sub: &str| Widget::Row {
+            id,
+            glyph: Some(g),
+            text: t.into(),
+            sub: (!sub.is_empty()).then(|| tr(sub)),
+            selected: false,
+        };
         vec![
-            row(SHOT_AREA, 0xE7A8, "Capturar área"),
-            row(SHOT_WINDOW, 0xE737, "Capturar janela"),
-            row(SHOT_FULL, 0xE740, "Capturar tela inteira"),
-            row(SHOT_VIDEO, 0xE714, "Gravar a tela"),
+            row(SHOT_AREA, 0xE7A8, "Recortar área", "Com caneta e marcador para anotar"),
+            row(SHOT_FULL, 0xE740, "Tela inteira", "Salva em Imagens › Capturas de tela"),
+            row(SHOT_VIDEO, 0xE714, "Gravar a tela", ""),
+            row(SHOT_TEXT, 0xE8C8, "Copiar texto da tela", "Selecione a área com o texto"),
             Widget::Separator,
-            row(SHOT_APP, 0xE70F, "Abrir a Ferramenta de Captura"),
+            row(SHOT_APP, 0xE70F, "Abrir a Ferramenta de Captura", ""),
         ]
     }
     fn event(&mut self, ev: Event) -> bool {
         let Event::Click(id) = ev else { return false };
         panel::close();
+        if id == SHOT_TEXT {
+            copy_text_from_screen();
+            return false;
+        }
         // Espera o painel sumir da tela antes de capturar.
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(250));
-            let uri = match id {
-                SHOT_AREA => "ms-screenclip://capture/image?rectangle",
-                SHOT_WINDOW => "ms-screenclip://capture/image?window",
-                SHOT_FULL => "ms-screenclip://capture/image?fullscreen",
-                SHOT_VIDEO => "ms-screenclip://capture/video",
-                _ => "ms-screensketch:",
-            };
-            let ok = unsafe { ShellExecuteW(None, w!("open"), &wide(uri), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) }.0 as isize > 32;
-            // Ferramenta antiga, sem o protocolo novo: o atalho do teclado.
-            if !ok && id != SHOT_APP {
-                keys(&[VK_LWIN, VK_SHIFT, VK_S]);
+            match id {
+                SHOT_AREA => keys(&[VK_LWIN, VK_SHIFT, VK_S]),
+                SHOT_FULL => keys(&[VK_LWIN, VIRTUAL_KEY(0x2C)]),
+                SHOT_VIDEO => keys(&[VK_LWIN, VK_SHIFT, VIRTUAL_KEY(0x52)]),
+                _ => open("ms-screensketch:"),
             }
         });
+        false
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Copiar texto da tela: recorte do Windows (Win+Shift+S) + leitura de texto do próprio
+// Windows (OCR, sem internet). O texto vai para a área de transferência.
+
+static OCR_RESULT: Mutex<Option<Result<String, String>>> = Mutex::new(None);
+
+pub fn copy_text_from_screen() {
+    use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
+    let before = unsafe { GetClipboardSequenceNumber() };
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(250));
+        keys(&[VK_LWIN, VK_SHIFT, VK_S]);
+        // Espera o recorte chegar na área de transferência (até 2 min; Esc = nada chega).
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(120) {
+            std::thread::sleep(Duration::from_millis(250));
+            if unsafe { GetClipboardSequenceNumber() } != before {
+                std::thread::sleep(Duration::from_millis(150));
+                let result = match clipboard_bitmap() {
+                    Some((w, h, px)) => ocr(w, h, px).ok_or_else(|| tr("Não deu para ler o texto da imagem")),
+                    None => return,
+                };
+                if let Ok(text) = &result
+                    && !text.is_empty()
+                {
+                    crate::clipboard::set_text(text);
+                }
+                let result = result.and_then(|t| if t.is_empty() { Err(tr("Nenhum texto encontrado no recorte")) } else { Ok(t) });
+                if let Ok(mut r) = OCR_RESULT.lock() {
+                    *r = Some(result);
+                }
+                post_bar(4);
+                return;
+            }
+        }
+    });
+}
+
+/// Resultado da última leitura (para o aviso embaixo da barra).
+pub fn take_ocr_result() -> Option<Result<String, String>> {
+    OCR_RESULT.lock().ok()?.take()
+}
+
+/// Imagem da área de transferência em BGRA (de cima para baixo).
+fn clipboard_bitmap() -> Option<(u32, u32, Vec<u8>)> {
+    use windows::Win32::Graphics::Gdi::BITMAPINFOHEADER;
+    use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
+    use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+    const CF_DIB: u32 = 8;
+    unsafe {
+        let mut opened = false;
+        for _ in 0..10 {
+            if OpenClipboard(None).is_ok() {
+                opened = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        if !opened {
+            return None;
+        }
+        let out = (|| {
+            let h = GetClipboardData(CF_DIB).ok()?;
+            let hg = windows::Win32::Foundation::HGLOBAL(h.0);
+            let p = GlobalLock(hg) as *const u8;
+            if p.is_null() {
+                return None;
+            }
+            let size = GlobalSize(hg);
+            let bytes = std::slice::from_raw_parts(p, size).to_vec();
+            let _ = GlobalUnlock(hg);
+            let hdr = &*(bytes.as_ptr() as *const BITMAPINFOHEADER);
+            let (w, hh, bpp) = (hdr.biWidth, hdr.biHeight, hdr.biBitCount);
+            if w <= 0 || hh == 0 || !(bpp == 24 || bpp == 32) {
+                return None;
+            }
+            let h = hh.unsigned_abs();
+            let mut off = hdr.biSize as usize;
+            if hdr.biCompression == 3 && hdr.biSize == 40 {
+                off += 12; // máscaras de cor (BI_BITFIELDS)
+            }
+            let stride = ((w as usize * bpp as usize + 31) / 32) * 4;
+            let mut px = vec![0u8; w as usize * h as usize * 4];
+            for y in 0..h as usize {
+                let src_row = if hh > 0 { h as usize - 1 - y } else { y };
+                let row = bytes.get(off + src_row * stride..off + src_row * stride + stride)?;
+                for x in 0..w as usize {
+                    let (b, g, r) = if bpp == 32 { (row[x * 4], row[x * 4 + 1], row[x * 4 + 2]) } else { (row[x * 3], row[x * 3 + 1], row[x * 3 + 2]) };
+                    let d = (y * w as usize + x) * 4;
+                    px[d..d + 4].copy_from_slice(&[b, g, r, 255]);
+                }
+            }
+            Some((w as u32, h, px))
+        })();
+        let _ = CloseClipboard();
+        out
+    }
+}
+
+/// Lê o texto da imagem com o OCR do Windows, nos idiomas do usuário.
+fn ocr(w: u32, h: u32, px: Vec<u8>) -> Option<String> {
+    use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
+    use windows::Media::Ocr::OcrEngine;
+    use windows::Storage::Streams::DataWriter;
+    let _ = unsafe {
+        windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED)
+    };
+    // Imagem grande demais para o OCR: reduz pela metade até caber.
+    let max = OcrEngine::MaxImageDimension().unwrap_or(2600);
+    let (mut w, mut h, mut px) = (w, h, px);
+    while w > max || h > max {
+        let (nw, nh) = (w / 2, h / 2);
+        let mut out = vec![0u8; (nw * nh * 4) as usize];
+        for y in 0..nh as usize {
+            for x in 0..nw as usize {
+                for c in 0..4 {
+                    let at = |dx: usize, dy: usize| px[((2 * y + dy) * w as usize + 2 * x + dx) * 4 + c] as u32;
+                    out[(y * nw as usize + x) * 4 + c] = ((at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1)) / 4) as u8;
+                }
+            }
+        }
+        (w, h, px) = (nw, nh, out);
+    }
+    // Texto miúdo (recorte pequeno) é lido melhor ampliado.
+    if h < 40 && w * 3 <= max {
+        let (nw, nh) = (w * 3, h * 3);
+        let mut out = vec![0u8; (nw * nh * 4) as usize];
+        for y in 0..nh as usize {
+            for x in 0..nw as usize {
+                let s = ((y / 3) * w as usize + x / 3) * 4;
+                let d = (y * nw as usize + x) * 4;
+                out[d..d + 4].copy_from_slice(&px[s..s + 4]);
+            }
+        }
+        (w, h, px) = (nw, nh, out);
+    }
+    let writer = DataWriter::new().ok()?;
+    writer.WriteBytes(&px).ok()?;
+    let buffer = writer.DetachBuffer().ok()?;
+    let bitmap = SoftwareBitmap::CreateCopyFromBuffer(&buffer, BitmapPixelFormat::Bgra8, w as i32, h as i32).ok()?;
+    let engine = OcrEngine::TryCreateFromUserProfileLanguages().ok()?;
+    let result = engine.RecognizeAsync(&bitmap).ok()?.join().ok()?;
+    let lines: Vec<String> = result.Lines().ok()?.into_iter().filter_map(|l| l.Text().ok().map(|t| t.to_string())).collect();
+    Some(lines.join("\r\n"))
+}
+
+/// Aviso do resultado, embaixo da barra.
+pub struct OcrNotice {
+    pub result: Result<String, String>,
+}
+
+impl PanelContent for OcrNotice {
+    fn width(&self) -> f32 {
+        300.0
+    }
+    fn build(&mut self) -> Vec<Widget> {
+        match &self.result {
+            Ok(t) => {
+                let mut preview: String = t.chars().take(220).collect();
+                if t.chars().count() > 220 {
+                    preview.push('…');
+                }
+                vec![Widget::Heading { text: tr("Texto copiado"), buttons: Vec::new() }, Widget::Text(preview)]
+            }
+            Err(e) => vec![Widget::Text(e.clone())],
+        }
+    }
+    fn event(&mut self, _: Event) -> bool {
         false
     }
 }
@@ -894,6 +1072,11 @@ fn power_mode() -> Option<usize> {
     let f: GetOverlay = unsafe { std::mem::transmute(powrprof(b"PowerGetEffectiveOverlayScheme\0")?) };
     let mut g = GUID::zeroed();
     (unsafe { f(&mut g) } == 0).then(|| MODES.iter().position(|m| m.1 == g)).flatten()
+}
+
+/// Nome do modo de energia atual ("Equilibrado"...).
+pub fn power_mode_name() -> Option<String> {
+    power_mode().map(|i| tr(MODES[i].0))
 }
 
 fn set_power_mode(i: usize) {
