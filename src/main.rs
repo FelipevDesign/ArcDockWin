@@ -682,20 +682,24 @@ impl Dock {
     /// Decide se o dock deve aparecer ou sumir (chamado a cada ~50 ms).
     fn edge_tick(&mut self) {
         let now = Instant::now();
+        // App em tela cheia (jogo, vídeo, F11) no monitor do dock: nem a borda nem o modo
+        // barra de tarefas revelam o dock, como a barra do Windows (e a barra de cima).
+        let fullscreen = crate::extras::on("dock_fullscreen") && self.fullscreen_app();
         // Com a pilha da Downloads aberta o dock fica à vista (como no macOS).
         // Modo barra de tarefas: sempre à vista, como a barra do Windows.
-        if !config::autohide()
-            || config::taskbar_mode()
+        if (!fullscreen
+            && (!config::autohide()
+                || config::taskbar_mode()
+                || self.at_edge()
+                || self.mouse_over()
+                || !self.covered()))
             || self.tracking
             || self.drag.busy()
             || MENU_OPEN.load(Ordering::Relaxed)
             || minimize::busy()
             || panel::is_open("downloads")
             || preview::is_open()
-            || self.at_edge()
-            || self.mouse_over()
             || (self.primary && musicbar::hovered())
-            || !self.covered()
         {
             self.last_inside = Some(now);
         }
@@ -710,6 +714,24 @@ impl Dock {
                 self.set_hover(0.0);
             }
             self.start_anim();
+        }
+    }
+
+    /// A janela em primeiro plano ocupa o monitor do dock inteiro, sem ser só maximizada?
+    fn fullscreen_app(&self) -> bool {
+        unsafe {
+            let fg = GetForegroundWindow();
+            if fg.0.is_null() || fg == self.hwnd || fg == self.glass || fg == GetShellWindow() {
+                return false;
+            }
+            // A área de trabalho também cobre o monitor.
+            let mut buf = [0u16; 16];
+            let n = GetClassNameW(fg, &mut buf).max(0) as usize;
+            if matches!(String::from_utf16_lossy(&buf[..n]).as_str(), "Progman" | "WorkerW") {
+                return false;
+            }
+            let mut r = RECT::default();
+            GetWindowRect(fg, &mut r).is_ok() && covers_monitor(r, self.monitor_bounds, IsZoomed(fg).as_bool())
         }
     }
 
@@ -808,6 +830,36 @@ struct CoverSearch {
 }
 
 /// Marca `hit` e para a busca na primeira janela visível que encosta no retângulo.
+/// Tela cheia = a janela cobre o monitor todo. Uma maximizada também passa das bordas
+/// (as bordas invisíveis de redimensionar), por isso fica de fora.
+fn covers_monitor(r: RECT, monitor: RECT, zoomed: bool) -> bool {
+    !zoomed && r.left <= monitor.left && r.top <= monitor.top && r.right >= monitor.right && r.bottom >= monitor.bottom
+}
+
+#[cfg(test)]
+mod fullscreen_tests {
+    use super::*;
+
+    const MON: RECT = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+
+    #[test]
+    fn jogo_em_tela_cheia_conta() {
+        assert!(covers_monitor(MON, MON, false));
+    }
+
+    #[test]
+    fn maximizada_nao_conta() {
+        let r = RECT { left: -8, top: -8, right: 1928, bottom: 1088 };
+        assert!(!covers_monitor(r, MON, true));
+    }
+
+    #[test]
+    fn janela_menor_e_outro_monitor_nao_contam() {
+        assert!(!covers_monitor(RECT { left: 100, top: 100, right: 1200, bottom: 900 }, MON, false));
+        assert!(!covers_monitor(RECT { left: 1920, top: 0, right: 3840, bottom: 1080 }, MON, false));
+    }
+}
+
 unsafe extern "system" fn cover_proc(hwnd: HWND, lp: LPARAM) -> BOOL {
     unsafe {
         let s = &mut *(lp.0 as *mut CoverSearch);

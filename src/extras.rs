@@ -45,6 +45,8 @@ pub const EXTRAS: &[Extra] = &[
     s("fx_islands_gap", "Espaço entre as ilhas", 4.0, 40.0, 12.0, "px", "fx_islands"),
     s("fx_dot_level", "Opacidade dos indicadores", 20.0, 100.0, 100.0, "%", ""),
     t("fx_progress", "Progresso nos ícones", "A barrinha de download, cópia ou exportação dos apps"),
+    t("dock_fullscreen", "Não mostrar o dock em tela cheia", "Jogos, vídeos e F11: a borda de baixo não chama o dock"),
+    t("preview_close", "Fechar janelas pela prévia", "Um X aparece na miniatura ao passar o mouse"),
     // Atalhos
     t("pin_heal", "Corrigir atalhos quando um app atualiza", "Acha a versão nova na mesma pasta"),
     t("pin_drop", "Soltar arquivos no dock", "Sobre um app: abre com ele. Fora dos ícones: fixa"),
@@ -142,7 +144,7 @@ pub fn bar_color_rgb(i: usize) -> [u8; 3] {
 }
 
 /// Liga/desliga que começam ligados.
-const DEFAULT_ON: &[&str] = &["bar_net", "bar_dnd", "bar_world", "bar_focus_dnd"];
+const DEFAULT_ON: &[&str] = &["bar_net", "bar_dnd", "bar_world", "bar_focus_dnd", "dock_fullscreen", "preview_close"];
 
 
 pub fn index(key: &str) -> Option<usize> {

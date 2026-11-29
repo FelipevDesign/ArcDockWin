@@ -447,6 +447,7 @@ fn blocks(page: usize) -> Vec<Block> {
                 &["fx_style", "fx_dot_level", "fx_progress"],
                 &["fx_glow", "fx_glow_level", "fx_dyncolor", "fx_dyncolor_level"],
                 &["fx_islands", "fx_islands_gap"],
+                &["dock_fullscreen", "preview_close"],
             ]));
             out.push(Block::Label("Ícones fixados"));
             out.extend(ext_cards(&[&["pin_heal", "pin_drop", "pin_folder_stack", "pin_profiles"]]));
