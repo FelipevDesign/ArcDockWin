@@ -84,11 +84,11 @@ pub const EXTRAS: &[Extra] = &[
     Extra { key: "bar_ink", label: "Cor do texto", sub: "", kind: Kind::Choice(&["Automática", "Clara", "Escura"]), needs: "" },
     t("bar_shadow", "Sombra leve no texto", "Ajuda a ler sobre wallpapers claros e escuros"),
     t("bar_dyncolor", "Cor dinâmica na linha de baixo", "Usa a cor do ícone do app em foco"),
-    Extra { key: "bar_color", label: "Cor do fundo", sub: "", kind: Kind::Choice(BAR_COLORS), needs: "bar_style=2" },
-    s("bar_opacity", "Opacidade do fundo", 0.0, 100.0, 55.0, "%", "bar_style=2"),
-    Extra { key: "bar_blur", label: "Desfoque atrás da barra", sub: "", kind: Kind::Toggle, needs: "bar_style=2" },
-    Extra { key: "bar_line", label: "Linha embaixo", sub: "", kind: Kind::Toggle, needs: "bar_style=2" },
-    s("bar_radius", "Arredondar os cantos de baixo", 0.0, 16.0, 0.0, "px", "bar_style=2"),
+    Extra { key: "bar_color", label: "Cor do fundo", sub: "", kind: Kind::Choice(BAR_COLORS), needs: "bar_style=3" },
+    s("bar_opacity", "Opacidade do fundo", 0.0, 100.0, 85.0, "%", "bar_style=3"),
+    Extra { key: "bar_blur", label: "Desfoque atrás da barra", sub: "", kind: Kind::Toggle, needs: "bar_style=3" },
+    Extra { key: "bar_line", label: "Linha embaixo", sub: "", kind: Kind::Toggle, needs: "bar_style=3" },
+    s("bar_radius", "Arredondar os cantos de baixo", 0.0, 16.0, 0.0, "px", "bar_style=3"),
     t("bar_autohide", "Ocultar a barra automaticamente", "Aparece quando o mouse encosta no topo da tela"),
     // Barra do topo: recursos
     t("bar_net", "Velocidade da rede no painel de desempenho", "Download e upload, no clique do CPU/RAM"),
@@ -100,20 +100,36 @@ pub const EXTRAS: &[Extra] = &[
     Extra { key: "bar_temp_unit", label: "Temperatura", sub: "", kind: Kind::Choice(&["Celsius", "Fahrenheit"]), needs: "" },
 ];
 
-pub const BAR_STYLES: &[&str] = &["Transparente", "Igual ao dock", "Personalizado"];
-/// Cores do fundo personalizado (a última é a cor de destaque do Windows).
-pub const BAR_COLORS: &[&str] = &["Preto", "Grafite", "Branco", "Azul", "Verde", "Roxo", "Vinho", "Destaque"];
+pub const BAR_STYLES: &[&str] = &["Transparente", "Como o dock", "Preto", "Personalizado"];
+/// Cores do fundo personalizado: pretos e cinzas, tons escuros sóbrios, branco e a cor de
+/// destaque do Windows (a última).
+pub const BAR_COLORS: &[&str] = &[
+    "Preto puro",
+    "Quase preto",
+    "Grafite",
+    "Cinza",
+    "Azul-noite",
+    "Verde-escuro",
+    "Berinjela",
+    "Vinho",
+    "Areia",
+    "Branco",
+    "Destaque",
+];
 
 /// RGB da cor `i` de [`BAR_COLORS`].
 pub fn bar_color_rgb(i: usize) -> [u8; 3] {
     match i {
-        0 => [12, 12, 14],
-        1 => [44, 46, 52],
-        2 => [246, 246, 248],
-        3 => [28, 64, 140],
-        4 => [26, 92, 60],
-        5 => [74, 40, 128],
-        6 => [110, 24, 40],
+        0 => [0, 0, 0],
+        1 => [18, 18, 20],
+        2 => [38, 40, 44],
+        3 => [78, 80, 86],
+        4 => [16, 26, 48],
+        5 => [16, 44, 32],
+        6 => [42, 26, 52],
+        7 => [72, 18, 30],
+        8 => [222, 212, 194],
+        9 => [246, 246, 248],
         _ => {
             let c = crate::accent_color().unwrap_or([0, 95, 184, 255]);
             [c[0], c[1], c[2]]
@@ -124,57 +140,6 @@ pub fn bar_color_rgb(i: usize) -> [u8; 3] {
 /// Liga/desliga que começam ligados.
 const DEFAULT_ON: &[&str] = &["bar_net", "bar_dnd", "bar_world", "bar_focus_dnd"];
 
-/// Páginas extras das Configurações: título, glifo e cartões (chaves de cada cartão).
-pub const PAGES: &[(&str, u16, &[&[&str]])] = &[
-    (
-        "Efeitos",
-        0xE706,
-        &[
-            &["fx_style", "fx_dot_level", "fx_progress"],
-            &["fx_glow", "fx_glow_level", "fx_dyncolor", "fx_dyncolor_level"],
-            &["fx_islands", "fx_islands_gap"],
-        ],
-    ),
-    (
-        "Atalhos e mouse",
-        0xE71B,
-        &[&["pin_heal", "pin_drop", "pin_folder_stack", "pin_profiles"], &["cur_shake", "cur_shake_size", "cur_shake_sens"]],
-    ),
-    (
-        "Ferramentas",
-        0xE90F,
-        &[
-            &["tool_shelf", "shelf_limit", "tool_clip", "clip_limit"],
-            &["tool_picker", "picker_format", "tool_timer", "timer_min", "tool_music"],
-        ],
-    ),
-    (
-        "Janelas",
-        0xE7C4,
-        &[
-            &["zones_on", "zone_left", "zone_top", "zone_right", "zone_bottom", "zone_flash"],
-            &["shadow_on", "shadow_level", "shadow_soft"],
-        ],
-    ),
-    ("Pré-visualização", 0xE7B3, &[&["ql_on", "ql_ctrl", "ql_size", "ql_text_kb"]]),
-    (
-        "Barra: visual",
-        0xE771,
-        &[
-            &["bar_style", "bar_ink", "bar_shadow", "bar_dyncolor"],
-            &["bar_color", "bar_opacity", "bar_blur", "bar_line", "bar_radius"],
-            &["bar_autohide"],
-        ],
-    ),
-    (
-        "Barra: recursos",
-        0xE8FD,
-        &[
-            &["bar_net", "bar_dnd", "bar_world"],
-            &["bar_focus_dnd", "bar_event_alert", "bar_battery_time", "bar_temp_unit"],
-        ],
-    ),
-];
 
 pub fn index(key: &str) -> Option<usize> {
     EXTRAS.iter().position(|e| e.key == key)

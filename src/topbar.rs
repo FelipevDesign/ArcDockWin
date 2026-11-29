@@ -917,7 +917,9 @@ impl Bar {
                 let (tint, border) = theme.background();
                 (None, tint, Some(dyn_line.unwrap_or(border)), Some(theme.light), true, 0.0)
             }
-            2 => {
+            // Preto: o mais escuro possível, sólido, sem linha (o texto fica claro).
+            2 => (None, [0, 0, 0, 255], dyn_line, Some(false), false, 0.0),
+            3 => {
                 let c = crate::extras::bar_color_rgb(crate::extras::choice("bar_color"));
                 let a = (crate::extras::num("bar_opacity") / 100.0 * 255.0).round().max(1.0) as u8;
                 let light = lum(c) > 150.0;
@@ -2004,6 +2006,13 @@ pub fn create() {
         let hwnd = MAIN.get();
         if hwnd.is_invalid() {
             return;
+        }
+        // "Personalizado" virou a 4ª opção do fundo (entrou "Preto" antes dele).
+        if config::raw("bar_style_v").is_none() {
+            if config::raw("bar_style").as_deref() == Some("2") {
+                config::set_raw("bar_style", "3".into());
+            }
+            config::set_raw("bar_style_v", "2".into());
         }
         // Avisa mudanças de som (WM_AUDIO); a roda do mouse no botão da central muda o volume.
         AUDIO.with(|a| *a.borrow_mut() = Audio::new(hwnd));

@@ -46,27 +46,27 @@ const SIDEBAR: f32 = 230.0;
 const ROW: f32 = 60.0;
 /// Linhas mais baixas na página da barra do topo (cabe tudo sem rolagem).
 const ROW_COMPACT: f32 = 48.0;
-const LOOK_PAGE: usize = 1;
-const BAR_PAGE: usize = 3;
+const BAR_PAGE: usize = 1;
 const CARD_RADIUS: f32 = 10.0;
 
-/// Seções da barra lateral: nome e glifo (Segoe Fluent Icons).
-const PAGES: [(&str, u16); 12] = [
+/// Seções da barra lateral: nome e glifo (Segoe Fluent Icons). Cada uma junta o que mexe na
+/// mesma coisa (o dock, a barra, as janelas...), com subtítulos dentro.
+const PAGES: [(&str, u16); 6] = [
     ("Dock", 0xE71D),
-    ("Aparência", 0xE790),
-    ("Animações", 0xE768),
     ("Barra do topo", 0xE7F4),
-    (crate::extras::PAGES[0].0, crate::extras::PAGES[0].1),
-    (crate::extras::PAGES[1].0, crate::extras::PAGES[1].1),
-    (crate::extras::PAGES[2].0, crate::extras::PAGES[2].1),
-    (crate::extras::PAGES[3].0, crate::extras::PAGES[3].1),
-    (crate::extras::PAGES[4].0, crate::extras::PAGES[4].1),
-    (crate::extras::PAGES[5].0, crate::extras::PAGES[5].1),
-    (crate::extras::PAGES[6].0, crate::extras::PAGES[6].1),
+    ("Janelas", 0xE7C4),
+    ("Ferramentas", 0xE90F),
+    ("Mouse e teclado", 0xE962),
     ("Geral", 0xE713),
 ];
-/// Primeira página das funções extras (`extras.rs`).
-const EXTRA_PAGE: usize = 4;
+
+/// Cartões de opções extras (`extras.rs`), pelas chaves.
+fn ext_cards(cards: &[&[&str]]) -> Vec<Block> {
+    cards
+        .iter()
+        .map(|card| Block::Card(card.iter().filter_map(|k| crate::extras::index(k)).map(Row::Ext).collect()))
+        .collect()
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Opt {
@@ -408,26 +408,25 @@ fn blocks(page: usize) -> Vec<Block> {
     match page {
         0 => {
             let zoom = config::magnify();
-            vec![Block::Card(vec![
-                Row::Slider(Opt::IconSize, "Tamanho dos ícones", value(Opt::IconSize), slider_label(Opt::IconSize), true),
-                Row::Toggle(Opt::Magnify, "Ampliação ao passar o mouse", zoom),
-                Row::Slider(
-                    Opt::MagnifySize,
-                    "Tamanho da ampliação",
-                    value(Opt::MagnifySize),
-                    format!("{}×", decimal(config::magnify_scale())),
-                    zoom,
-                ),
-                Row::Toggle(Opt::AutoHide, "Ocultar automaticamente", config::autohide()),
-                Row::Toggle(Opt::Downloads, "Mostrar Downloads", config::show_downloads()),
-                Row::Toggle(Opt::Trash, "Mostrar Lixeira", config::show_trash()),
-                Row::Toggle(Opt::Previews, "Prévia das janelas ao passar o mouse", config::window_previews()),
-                Row::Toggle(Opt::DockAllMonitors, "Mostrar Dock em todos os monitores", config::dock_all_monitors()),
-            ])]
-        }
-        LOOK_PAGE => {
             let slider = |o: Opt, t: &'static str| Row::Slider(o, t, value(o), slider_label(o), true);
-            vec![
+            let mut out = vec![
+                Block::Card(vec![
+                    Row::Slider(Opt::IconSize, "Tamanho dos ícones", value(Opt::IconSize), slider_label(Opt::IconSize), true),
+                    Row::Toggle(Opt::Magnify, "Ampliação ao passar o mouse", zoom),
+                    Row::Slider(
+                        Opt::MagnifySize,
+                        "Tamanho da ampliação",
+                        value(Opt::MagnifySize),
+                        format!("{}×", decimal(config::magnify_scale())),
+                        zoom,
+                    ),
+                    Row::Toggle(Opt::AutoHide, "Ocultar automaticamente", config::autohide()),
+                    Row::Toggle(Opt::Downloads, "Mostrar Downloads", config::show_downloads()),
+                    Row::Toggle(Opt::Trash, "Mostrar Lixeira", config::show_trash()),
+                    Row::Toggle(Opt::Previews, "Prévia das janelas ao passar o mouse", config::window_previews()),
+                    Row::Toggle(Opt::DockAllMonitors, "Mostrar Dock em todos os monitores", config::dock_all_monitors()),
+                ]),
+                Block::Label("Aparência"),
                 Block::Card(vec![
                     slider(Opt::Radius, "Arredondamento dos cantos"),
                     slider(Opt::Opacity, "Opacidade do fundo"),
@@ -442,11 +441,16 @@ fn blocks(page: usize) -> Vec<Block> {
                     "Dock sempre à vista; janelas maximizadas param acima dele",
                     config::taskbar_mode(),
                 )]),
-            ]
-        }
-        2 => {
-            let on = animcfg::enabled();
-            vec![Block::Card(vec![Row::Toggle(Opt::Anim, "Animação ao minimizar janelas", on), Row::Effect(on)])]
+                Block::Label("Efeitos"),
+            ];
+            out.extend(ext_cards(&[
+                &["fx_style", "fx_dot_level", "fx_progress"],
+                &["fx_glow", "fx_glow_level", "fx_dyncolor", "fx_dyncolor_level"],
+                &["fx_islands", "fx_islands_gap"],
+            ]));
+            out.push(Block::Label("Ícones fixados"));
+            out.extend(ext_cards(&[&["pin_heal", "pin_drop", "pin_folder_stack", "pin_profiles"]]));
+            out
         }
         BAR_PAGE => {
             // Desligada, a barra não existe: só o interruptor (e o aviso sobre a bandeja).
@@ -469,29 +473,59 @@ fn blocks(page: usize) -> Vec<Block> {
                     Row::Module(*s, up, down)
                 })
                 .collect();
-            vec![
+            let mut out = vec![
                 Block::Card(vec![
                     Row::ToggleSub(Opt::TopbarEnabled, "Mostrar barra superior", "Desligar economiza memória e CPU", true),
                     Row::Toggle(Opt::AllMonitors, "Mostrar em todos os monitores", config::bar_all_monitors()),
                 ]),
-                Block::Preview,
-                Block::Card(rows),
-                Block::Card(vec![
-                    Row::Toggle(Opt::Clock24, "Relógio em 24 horas", config::clock_24h()),
-                    Row::Toggle(Opt::ClockSeconds, "Mostrar segundos", config::clock_seconds()),
-                    Row::Toggle(Opt::ClockDate, "Mostrar a data", config::clock_date()),
-                ]),
-            ]
+                Block::Label("Visual"),
+            ];
+            out.extend(ext_cards(&[
+                &["bar_style", "bar_color", "bar_opacity", "bar_blur", "bar_line", "bar_radius"],
+                &["bar_ink", "bar_shadow", "bar_dyncolor", "bar_autohide"],
+            ]));
+            out.push(Block::Label("Itens da barra"));
+            out.push(Block::Preview);
+            out.push(Block::Card(rows));
+            out.push(Block::Label("Relógio e calendário"));
+            out.push(Block::Card(vec![
+                Row::Toggle(Opt::Clock24, "Relógio em 24 horas", config::clock_24h()),
+                Row::Toggle(Opt::ClockSeconds, "Mostrar segundos", config::clock_seconds()),
+                Row::Toggle(Opt::ClockDate, "Mostrar a data", config::clock_date()),
+            ]));
+            out.extend(ext_cards(&[&["bar_world", "bar_event_alert"]]));
+            out.push(Block::Label("Recursos"));
+            out.extend(ext_cards(&[&["bar_net", "bar_dnd", "bar_battery_time", "bar_temp_unit"]]));
+            out
         }
-        p if (EXTRA_PAGE..EXTRA_PAGE + crate::extras::PAGES.len()).contains(&p) => crate::extras::PAGES[p - EXTRA_PAGE]
-            .2
-            .iter()
-            .map(|card| Block::Card(card.iter().filter_map(|k| crate::extras::index(k)).map(Row::Ext).collect()))
-            .collect(),
+        2 => {
+            let on = animcfg::enabled();
+            let mut out = vec![Block::Card(vec![Row::Toggle(Opt::Anim, "Animação ao minimizar janelas", on), Row::Effect(on)])];
+            out.push(Block::Label("Encaixe nas zonas"));
+            out.extend(ext_cards(&[&["zones_on", "zone_left", "zone_top", "zone_right", "zone_bottom", "zone_flash"]]));
+            out.push(Block::Label("Sombra"));
+            out.extend(ext_cards(&[&["shadow_on", "shadow_level", "shadow_soft"]]));
+            out
+        }
+        3 => {
+            let mut out = ext_cards(&[&["tool_shelf", "shelf_limit"], &["tool_clip", "clip_limit"], &["tool_picker", "picker_format"]]);
+            out.push(Block::Label("Foco"));
+            out.extend(ext_cards(&[&["tool_timer", "timer_min", "bar_focus_dnd"]]));
+            out.push(Block::Label("Música"));
+            out.extend(ext_cards(&[&["tool_music"]]));
+            out
+        }
+        4 => {
+            let mut out = vec![Block::Card(vec![Row::Toggle(Opt::WinKey, "Tecla Windows abre o lançador", config::win_key_launcher())])];
+            out.push(Block::Label("Pré-visualização com Espaço"));
+            out.extend(ext_cards(&[&["ql_on", "ql_ctrl", "ql_size", "ql_text_kb"]]));
+            out.push(Block::Label("Achar o cursor"));
+            out.extend(ext_cards(&[&["cur_shake", "cur_shake_size", "cur_shake_sens"]]));
+            out
+        }
         _ => vec![
             Block::Card(vec![
                 Row::Toggle(Opt::Autostart, "Iniciar com o Windows", config::autostart()),
-                Row::Toggle(Opt::WinKey, "Tecla Windows abre o lançador", config::win_key_launcher()),
                 Row::Toggle(Opt::AutoUpdate, "Procurar atualizações automaticamente", config::auto_update()),
                 Row::Button("Fixados da barra de tarefas do Windows", "Importar", Act::ImportPins),
             ]),
@@ -579,7 +613,8 @@ impl Win {
                 }
                 Block::Card(rows) => rows,
             };
-            let compact = self.page == BAR_PAGE || (EXTRA_PAGE..EXTRA_PAGE + crate::extras::PAGES.len()).contains(&self.page);
+            // Linhas mais baixas nos cartões de opções curtas (extras e itens da barra).
+            let compact = rows.iter().any(|r| matches!(r, Row::Ext(_) | Row::Module(..)));
             let rh = if compact { ROW_COMPACT } else { ROW } * s;
             let card = [cx, y, cw, rows.len() as f32 * rh];
             fill(&mut pm, card, CARD_RADIUS * s, pal.card);
@@ -728,13 +763,18 @@ impl Win {
                                 text(&tr(e.label), Font::Body, [lx + 14.0 * s, ry, x0 - lx - 22.0 * s, rh], lead, ink);
                             }
                             Kind::Choice(opts) => {
-                                let wide = opts.iter().any(|o| tr(o).chars().count() > 10);
-                                let (sw, sh) = (if wide { 116.0 } else { 84.0 } * s, 28.0 * s);
-                                let x0 = rx - opts.len() as f32 * sw;
-                                fill(&mut pm, [x0, cy - sh / 2.0, opts.len() as f32 * sw, sh], 8.0 * s, pal.control);
+                                // Cada opção na largura do próprio texto (cabe o rótulo ao lado).
+                                let widths: Vec<f32> = opts.iter().map(|o| (tr(o).chars().count() as f32 * 7.2 + 26.0).max(64.0) * s).collect();
+                                let sh = 28.0 * s;
+                                let total: f32 = widths.iter().sum();
+                                let x0 = rx - total;
+                                fill(&mut pm, [x0, cy - sh / 2.0, total, sh], 8.0 * s, pal.control);
                                 let cur = crate::extras::choice(e.key);
+                                let mut xk = x0;
                                 for (k, o) in opts.iter().enumerate() {
-                                    let r = [x0 + k as f32 * sw, cy - sh / 2.0, sw, sh];
+                                    let sw = widths[k];
+                                    let r = [xk, cy - sh / 2.0, sw, sh];
+                                    xk += sw;
                                     if k == cur {
                                         let c = if on { pal.accent } else { pal.strong };
                                         fill(&mut pm, [r[0] + 3.0 * s, r[1] + 3.0 * s, sw - 6.0 * s, sh - 6.0 * s], 6.0 * s, c);
