@@ -509,8 +509,8 @@ fn blocks(page: usize) -> Vec<Block> {
         }
         3 => {
             let mut out = ext_cards(&[&["tool_shelf", "shelf_limit"], &["tool_clip", "clip_limit"], &["tool_picker", "picker_format"]]);
-            out.push(Block::Label("Foco"));
-            out.extend(ext_cards(&[&["tool_timer", "timer_min", "bar_focus_dnd"]]));
+            out.push(Block::Label("Pomodoro"));
+            out.extend(ext_cards(&[&["tool_timer", "timer_min", "pomo_short", "pomo_long", "pomo_rounds", "pomo_auto", "bar_focus_dnd"]]));
             out.push(Block::Label("Música"));
             out.extend(ext_cards(&[&["tool_music"]]));
             out

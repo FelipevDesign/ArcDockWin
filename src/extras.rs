@@ -61,8 +61,12 @@ pub const EXTRAS: &[Extra] = &[
     s("clip_limit", "Itens no histórico", 10.0, 100.0, 30.0, "", "tool_clip"),
     t("tool_picker", "Coletor de cores", "Clique na ferramenta e depois em qualquer ponto da tela"),
     Extra { key: "picker_format", label: "Formato copiado", sub: "", kind: Kind::Choice(&["HEX", "RGB"]), needs: "tool_picker" },
-    t("tool_timer", "Timer de foco", "Mostra o tempo restante no ícone"),
-    s("timer_min", "Duração", 5.0, 90.0, 25.0, "min", "tool_timer"),
+    t("tool_timer", "Pomodoro", "Foco e pausas em ciclos, com o tempo no ícone"),
+    s("timer_min", "Foco", 5.0, 90.0, 25.0, "min", "tool_timer"),
+    s("pomo_short", "Pausa curta", 1.0, 30.0, 5.0, "min", "tool_timer"),
+    s("pomo_long", "Pausa longa", 5.0, 60.0, 15.0, "min", "tool_timer"),
+    s("pomo_rounds", "Focos até a pausa longa", 2.0, 8.0, 4.0, "", "tool_timer"),
+    Extra { key: "pomo_auto", label: "Começar a próxima fase sozinho", sub: "", kind: Kind::Toggle, needs: "tool_timer" },
     t("tool_music", "Música ao lado do dock", "Capa, controles e a barra da faixa num quadro à parte"),
     // Janelas
     t("zones_on", "Zona ao arrastar com Shift", "Desligue o FancyZones antes, para não brigarem"),
@@ -94,7 +98,7 @@ pub const EXTRAS: &[Extra] = &[
     t("bar_net", "Velocidade da rede no painel de desempenho", "Download e upload, no clique do CPU/RAM"),
     t("bar_dnd", "Não incomodar na Central de Controle", "Silencia os avisos do Windows"),
     t("bar_world", "Relógios mundiais no calendário", "Escolha as cidades no próprio calendário"),
-    t("bar_focus_dnd", "Timer de foco liga o Não incomodar", "Volta ao normal quando o tempo acaba"),
+    t("bar_focus_dnd", "Não incomodar durante o foco", "Desliga nas pausas e quando para"),
     s("bar_event_alert", "Aviso antes do compromisso", 0.0, 60.0, 10.0, "min", ""),
     t("bar_battery_time", "Tempo restante ao lado da bateria", "Só quando está na bateria"),
     Extra { key: "bar_temp_unit", label: "Temperatura", sub: "", kind: Kind::Choice(&["Celsius", "Fahrenheit"]), needs: "" },
@@ -240,7 +244,7 @@ pub fn changed(key: &str) {
             crate::apply_settings(false);
         }
         "cur" => crate::shake::sync(),
-        "tool" | "shelf" | "clip" | "picker" | "timer" => {
+        "tool" | "shelf" | "clip" | "picker" | "timer" | "pomo" => {
             crate::clipboard::sync();
             crate::tools::sync();
             crate::apply_settings(false);

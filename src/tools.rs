@@ -283,7 +283,9 @@ static TICKS: AtomicUsize = AtomicUsize::new(0);
 static LAST_LABEL: Mutex<String> = Mutex::new(String::new());
 
 pub fn sync() {
-    let need = extras::on("tool_timer") || extras::on("tool_music");
+    // Só acorda a cada segundo com o Pomodoro andando (ou esperando) ou a música ligada.
+    let pomo = extras::on("tool_timer") && (pomo_status().is_some() || pomo_waiting().is_some());
+    let need = pomo || extras::on("tool_music");
     let id = TICKER.load(Ordering::Relaxed);
     unsafe {
         if need && id == 0 {
@@ -306,8 +308,9 @@ unsafe extern "system" fn tick(_: HWND, _: u32, _: usize, _: u32) {
         let (left, done) = timer_left();
         if let Some(l) = left
             && l.is_zero()
+            && pomo_status().is_some_and(|s| !s.3)
         {
-            finish_timer();
+            finish_phase();
         }
         label.push_str(&format!("{:?}{done}", left.map(|d| d.as_secs().div_ceil(60))));
     }
@@ -331,71 +334,230 @@ unsafe extern "system" fn tick(_: HWND, _: u32, _: usize, _: u32) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Timer de foco
+// Pomodoro: foco, pausa curta, foco... e uma pausa longa a cada N focos.
 
-struct Timer {
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Phase {
+    Focus,
+    Short,
+    Long,
+}
+
+impl Phase {
+    pub fn name(self) -> String {
+        tr(match self {
+            Phase::Focus => "Foco",
+            Phase::Short => "Pausa curta",
+            Phase::Long => "Pausa longa",
+        })
+    }
+    fn minutes(self) -> u64 {
+        match self {
+            Phase::Focus => extras::num("timer_min") as u64,
+            Phase::Short => extras::num("pomo_short") as u64,
+            Phase::Long => extras::num("pomo_long") as u64,
+        }
+        .max(1)
+    }
+}
+
+struct Pomo {
+    phase: Phase,
     end: Option<Instant>,
     /// Pausado: quanto faltava.
     paused: Option<Duration>,
-    done: bool,
+    /// Duração da fase atual (para o anel de progresso).
+    total: Duration,
+    /// Focos completos neste ciclo (zera depois da pausa longa).
+    round: u32,
+    /// A fase acabou e espera o usuário: a próxima sugerida.
+    waiting: Option<Phase>,
 }
 
-static TIMER_STATE: Mutex<Timer> = Mutex::new(Timer { end: None, paused: None, done: false });
+static POMO: Mutex<Pomo> =
+    Mutex::new(Pomo { phase: Phase::Focus, end: None, paused: None, total: Duration::ZERO, round: 0, waiting: None });
 
-/// Quanto falta (None = parado) e se acabou de terminar.
+/// Situação do Pomodoro: fase, quanto falta, progresso (0..1) e se está pausado.
+pub fn pomo_status() -> Option<(Phase, Duration, f32, bool)> {
+    let p = POMO.lock().ok()?;
+    let left = p.paused.or_else(|| p.end.map(|e| e.saturating_duration_since(Instant::now())))?;
+    let frac = if p.total.is_zero() { 0.0 } else { 1.0 - left.as_secs_f32() / p.total.as_secs_f32() };
+    Some((p.phase, left, frac.clamp(0.0, 1.0), p.paused.is_some()))
+}
+
+/// Fase que acabou esperando o usuário começar a próxima.
+pub fn pomo_waiting() -> Option<Phase> {
+    POMO.lock().ok()?.waiting
+}
+
+/// Quanto falta (None = parado) e se uma fase acabou e espera (para o ícone do dock).
 fn timer_left() -> (Option<Duration>, bool) {
-    let Ok(t) = TIMER_STATE.lock() else { return (None, false) };
-    let left = t.paused.or_else(|| t.end.map(|e| e.saturating_duration_since(Instant::now())));
-    (left, t.done)
+    (pomo_status().map(|s| s.1), pomo_waiting().is_some())
 }
 
 fn timer_name() -> String {
-    match timer_left() {
-        (_, true) => tr("Tempo esgotado"),
-        (Some(d), _) => format!("{} {:02}:{:02}", tr("Foco:"), d.as_secs() / 60, d.as_secs() % 60),
-        _ => tr("Timer de foco"),
+    match (pomo_status(), pomo_waiting()) {
+        (Some((ph, d, ..)), _) => format!("{} {:02}:{:02}", ph.name(), d.as_secs() / 60, d.as_secs() % 60),
+        (None, Some(next)) => format!("{}: {}", tr("Próximo"), next.name()),
+        _ => tr("Pomodoro"),
     }
 }
 
-fn start_timer(min: u64) {
-    if let Ok(mut t) = TIMER_STATE.lock() {
-        *t = Timer { end: Some(Instant::now() + Duration::from_secs(min * 60)), paused: None, done: false };
+fn start_phase(phase: Phase) {
+    let total = Duration::from_secs(phase.minutes() * 60);
+    if let Ok(mut p) = POMO.lock() {
+        p.phase = phase;
+        p.total = total;
+        p.end = Some(Instant::now() + total);
+        p.paused = None;
+        p.waiting = None;
     }
-    crate::topextra::focus_timer(true);
+    // Não incomodar só durante o foco.
+    crate::topextra::focus_timer(phase == Phase::Focus);
+    sync();
     crate::refresh_tools();
+    crate::topbar::tools_changed();
 }
 
-fn finish_timer() {
-    if let Ok(mut t) = TIMER_STATE.lock() {
-        *t = Timer { end: None, paused: None, done: true };
+/// Fase acabou: conta o foco, escolhe a próxima e começa sozinha ou espera.
+fn finish_phase() {
+    let (done, next) = {
+        let Ok(mut p) = POMO.lock() else { return };
+        let done = p.phase;
+        let rounds = (extras::num("pomo_rounds") as u32).max(1);
+        let next = match done {
+            Phase::Focus => {
+                p.round += 1;
+                if p.round >= rounds { Phase::Long } else { Phase::Short }
+            }
+            Phase::Long => {
+                p.round = 0;
+                Phase::Focus
+            }
+            Phase::Short => Phase::Focus,
+        };
+        p.end = None;
+        p.paused = None;
+        p.waiting = Some(next);
+        (done, next)
+    };
+    if done == Phase::Focus {
+        count_focus();
     }
     crate::topextra::focus_timer(false);
     unsafe {
         let _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONASTERISK);
     }
-    crate::refresh_tools();
+    if extras::on("pomo_auto") {
+        start_phase(next);
+    } else {
+        crate::refresh_tools();
+        crate::topbar::tools_changed();
+        // Avisa embaixo da barra (ou no dock) perguntando se começa a próxima.
+        crate::topbar::open_tools_panel();
+    }
 }
 
 fn stop_timer() {
-    if let Ok(mut t) = TIMER_STATE.lock() {
-        *t = Timer { end: None, paused: None, done: false };
+    if let Ok(mut p) = POMO.lock() {
+        p.end = None;
+        p.paused = None;
+        p.waiting = None;
+        p.round = 0;
     }
     crate::topextra::focus_timer(false);
+    sync();
     crate::refresh_tools();
+    crate::topbar::tools_changed();
 }
 
 fn pause_timer() {
-    if let Ok(mut t) = TIMER_STATE.lock() {
-        if let Some(left) = t.paused.take() {
-            t.end = Some(Instant::now() + left);
-        } else if let Some(e) = t.end.take() {
-            t.paused = Some(e.saturating_duration_since(Instant::now()));
+    if let Ok(mut p) = POMO.lock() {
+        if let Some(left) = p.paused.take() {
+            p.end = Some(Instant::now() + left);
+        } else if let Some(e) = p.end.take() {
+            p.paused = Some(e.saturating_duration_since(Instant::now()));
         }
     }
     crate::refresh_tools();
+    crate::topbar::tools_changed();
 }
 
-struct TimerPanel;
+/// Pula para a próxima fase (o foco pulado não conta).
+fn skip_phase() {
+    let next = {
+        let Ok(mut p) = POMO.lock() else { return };
+        let rounds = (extras::num("pomo_rounds") as u32).max(1);
+        match p.waiting.take().unwrap_or(p.phase) {
+            ph if p.end.is_none() && p.paused.is_none() => ph,
+            Phase::Focus => {
+                if p.round + 1 >= rounds { Phase::Long } else { Phase::Short }
+            }
+            Phase::Long => {
+                p.round = 0;
+                Phase::Focus
+            }
+            Phase::Short => Phase::Focus,
+        }
+    };
+    start_phase(next);
+}
+
+/// Focos por dia (dia desde 1970: quantos), os últimos 14 dias.
+fn history() -> Vec<(i64, u32)> {
+    crate::config::raw("pomo_hist")
+        .map(|v| {
+            v.split(',')
+                .filter_map(|p| {
+                    let (d, n) = p.split_once(':')?;
+                    Some((d.parse().ok()?, n.parse().ok()?))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn today() -> i64 {
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    let (y, m, d) = (t.wYear as i64, t.wMonth as i64, t.wDay as i64);
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * ((m + 9) % 12) + 2) / 5 + d - 1;
+    era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468
+}
+
+fn count_focus() {
+    let day = today();
+    let mut h = history();
+    match h.iter_mut().find(|e| e.0 == day) {
+        Some(e) => e.1 += 1,
+        None => h.push((day, 1)),
+    }
+    h.retain(|e| e.0 > day - 14);
+    crate::config::set_raw("pomo_hist", h.iter().map(|(d, n)| format!("{d}:{n}")).collect::<Vec<_>>().join(","));
+}
+
+/// Focos de hoje e dos últimos 7 dias.
+fn stats() -> (u32, u32) {
+    let day = today();
+    let h = history();
+    let today_n = h.iter().find(|e| e.0 == day).map_or(0, |e| e.1);
+    let week = h.iter().filter(|e| e.0 > day - 7).map(|e| e.1).sum();
+    (today_n, week)
+}
+
+const P_PAUSE: u32 = 2;
+const P_PLUS: u32 = 3;
+const P_STOP: u32 = 4;
+const P_SKIP: u32 = 5;
+const P_NEXT: u32 = 10;
+const P_FOCUS: u32 = 20;
+const P_SHORT: u32 = 21;
+const P_LONG: u32 = 22;
+const P_TASK: u32 = 30;
+
+pub(crate) struct TimerPanel;
 
 thread_local! {
     /// Painel aberto pela barra do topo: abre embaixo do item, não em cima.
@@ -410,56 +572,83 @@ impl PanelContent for TimerPanel {
         !FROM_BAR.get()
     }
     fn width(&self) -> f32 {
-        260.0
+        280.0
     }
     fn build(&mut self) -> Vec<Widget> {
-        let (left, done) = timer_left();
-        let paused = TIMER_STATE.lock().map(|t| t.paused.is_some()).unwrap_or(false);
-        let mut out = vec![Widget::Label(tr("Timer de foco"))];
-        match left {
-            Some(d) => {
-                out.push(Widget::Title(format!("{:02}:{:02}", d.as_secs() / 60, d.as_secs() % 60)));
-                out.push(Widget::Row { id: 2, glyph: Some(if paused { 0xE768 } else { 0xE769 }), text: tr(if paused { "Continuar" } else { "Pausar" }), sub: None, selected: false });
-                out.push(Widget::Row { id: 3, glyph: Some(0xE710), text: tr("Mais 5 minutos"), sub: None, selected: false });
-                out.push(Widget::Row { id: 4, glyph: Some(0xE71A), text: tr("Parar"), sub: None, selected: false });
+        let rounds = (extras::num("pomo_rounds") as u32).max(1);
+        let round = POMO.lock().map(|p| p.round).unwrap_or(0);
+        let dots = |filled: u32| (0..rounds).map(|i| if i < filled { '●' } else { '○' }).collect::<String>();
+        let task = crate::config::raw("pomo_task").unwrap_or_default();
+        let row = |id, g: u16, t: String| Widget::Row { id, glyph: Some(g), text: t, sub: None, selected: false };
+        let mut out = Vec::new();
+        if let Some((phase, left, _, paused)) = pomo_status() {
+            let mut label = phase.name();
+            if phase == Phase::Focus && !task.is_empty() {
+                label = format!("{label} · {task}");
             }
-            None => {
-                if done {
-                    out.push(Widget::Text(tr("Tempo esgotado. Bom trabalho!")));
-                }
-                let def = extras::num("timer_min") as u64;
-                let mut opts = vec![def, 15, 25, 50];
-                opts.dedup();
-                let mut seen = Vec::new();
-                for m in opts {
-                    if seen.contains(&m) {
-                        continue;
-                    }
-                    seen.push(m);
-                    out.push(Widget::Row { id: 100 + m as u32, glyph: Some(0xE916), text: format!("{} {m} min", tr("Começar")), sub: None, selected: false });
-                }
+            out.push(Widget::Label(label));
+            out.push(Widget::Title(format!("{:02}:{:02}", left.as_secs() / 60, left.as_secs() % 60)));
+            out.push(Widget::Text(format!("{} {}", dots(round), if paused { tr("· pausado") } else { String::new() })));
+            out.push(row(P_PAUSE, if paused { 0xE768 } else { 0xE769 }, tr(if paused { "Continuar" } else { "Pausar" })));
+            out.push(row(P_PLUS, 0xE710, tr("Mais 5 minutos")));
+            out.push(row(P_SKIP, 0xE893, tr("Pular para a próxima fase")));
+            out.push(row(P_STOP, 0xE71A, tr("Parar e zerar as rodadas")));
+        } else if let Some(next) = pomo_waiting() {
+            let title = if next == Phase::Focus { tr("Pausa terminada") } else { tr("Foco concluído!") };
+            out.push(Widget::Heading { text: title, buttons: Vec::new() });
+            out.push(Widget::Text(dots(round)));
+            if next != Phase::Focus {
+                out.push(Widget::Text(tr("Levante, alongue e beba uma água.")));
             }
+            out.push(Widget::Button { id: P_NEXT, text: format!("{} {} ({} min)", tr("Começar"), next.name().to_lowercase(), next.minutes()), primary: true });
+            out.push(Widget::Button { id: P_STOP, text: tr("Parar por agora"), primary: false });
+        } else {
+            out.push(Widget::Label(tr("Pomodoro")));
+            out.push(Widget::Field { id: P_TASK, placeholder: tr("No que você vai focar? (opcional)"), password: false });
+            out.push(Widget::Button {
+                id: P_FOCUS,
+                text: format!("{} ({} min)", tr("Começar foco"), Phase::Focus.minutes()),
+                primary: true,
+            });
+            out.push(row(P_SHORT, 0xE916, format!("{} ({} min)", Phase::Short.name(), Phase::Short.minutes())));
+            out.push(row(P_LONG, 0xE916, format!("{} ({} min)", Phase::Long.name(), Phase::Long.minutes())));
         }
+        let (t, w) = stats();
+        out.push(Widget::Separator);
+        out.push(Widget::Label(format!("{} {t} · {} {w}", tr("Focos hoje:"), tr("na semana:"))));
         out
     }
     fn event(&mut self, ev: Event) -> bool {
         match ev {
-            Event::Click(2) => pause_timer(),
-            Event::Click(3) => {
-                if let Ok(mut t) = TIMER_STATE.lock() {
+            Event::Click(P_PAUSE) => pause_timer(),
+            Event::Click(P_PLUS) => {
+                if let Ok(mut p) = POMO.lock() {
                     let add = Duration::from_secs(300);
-                    if let Some(p) = t.paused.as_mut() {
-                        *p += add;
-                    } else if let Some(e) = t.end.as_mut() {
+                    p.total += add;
+                    if let Some(x) = p.paused.as_mut() {
+                        *x += add;
+                    } else if let Some(e) = p.end.as_mut() {
                         *e += add;
                     }
                 }
             }
-            Event::Click(4) => stop_timer(),
-            Event::Click(id) if id >= 100 => {
-                start_timer((id - 100) as u64);
-                panel::close();
+            Event::Click(P_STOP) => stop_timer(),
+            Event::Click(P_SKIP) => skip_phase(),
+            Event::Click(P_NEXT) => {
+                if let Some(next) = pomo_waiting() {
+                    start_phase(next);
+                }
+            }
+            Event::Click(P_FOCUS) => start_phase(Phase::Focus),
+            Event::Click(P_SHORT) => start_phase(Phase::Short),
+            Event::Click(P_LONG) => start_phase(Phase::Long),
+            Event::Text(P_TASK, t) => {
+                crate::config::set_raw("pomo_task", t.trim().to_string());
                 return false;
+            }
+            Event::Submit(P_TASK, t) => {
+                crate::config::set_raw("pomo_task", t.trim().to_string());
+                start_phase(Phase::Focus);
             }
             _ => return false,
         }
@@ -610,7 +799,7 @@ fn open_path(p: &str) {
 // ---------------------------------------------------------------------------------------------
 // Área de transferência
 
-struct ClipPanel;
+pub(crate) struct ClipPanel;
 
 impl PanelContent for ClipPanel {
     fn centered(&self) -> bool {
@@ -734,7 +923,7 @@ impl PanelContent for MusicPanel {
 // ---------------------------------------------------------------------------------------------
 // Coletor de cores: a paleta das últimas cores fica no painel do botão direito.
 
-struct Palette;
+pub(crate) struct Palette;
 
 impl PanelContent for Palette {
     fn centered(&self) -> bool {
@@ -822,35 +1011,15 @@ fn toggle_panel(key: &'static str, anchor: POINT, make: impl FnOnce() -> Box<dyn
     panel::toggle(key, anchor_rect(anchor), make);
 }
 
-/// Ferramentas mostradas na barra do topo (histórico, coletor e timer ligados).
-pub fn bar_tools() -> Vec<&'static str> {
-    [(CLIP, "tool_clip"), (PICKER, "tool_picker"), (TIMER, "tool_timer")]
-        .into_iter()
-        .filter(|(_, k)| extras::on(k))
-        .map(|(s, _)| s)
-        .collect()
+/// Pomodoro rodando: (fase, minutos que faltam, progresso 0..1) para a barra do topo.
+pub fn pomo_bar() -> Option<(Phase, u64, f32)> {
+    pomo_status().map(|(ph, left, frac, _)| (ph, left.as_secs().div_ceil(60), frac))
 }
 
-/// Minutos que faltam no timer de foco (None = parado).
-pub fn timer_minutes() -> Option<u64> {
-    let (left, _) = timer_left();
-    left.map(|d| d.as_secs().div_ceil(60))
-}
-
-/// Clique numa ferramenta da barra do topo: o painel abre embaixo do item.
-pub fn bar_click(source: &str, item: RECT) {
+/// Ícone de Ferramentas da barra do topo: o painel com abas abre embaixo dele.
+pub fn bar_open(item: RECT) {
     FROM_BAR.set(true);
-    let anchor = POINT { x: (item.left + item.right) / 2, y: item.bottom };
-    match source {
-        CLIP => toggle_panel("clip", anchor, || Box::new(ClipPanel)),
-        TIMER => {
-            if timer_left().1 {
-                stop_timer();
-            }
-            toggle_panel("timer", anchor, || Box::new(TimerPanel));
-        }
-        s => click(s, anchor),
-    }
+    panel::toggle("ferramentas", item, || Box::new(crate::toolbox::ToolsPanel::new()));
 }
 
 pub fn click(source: &str, anchor: POINT) {
@@ -859,12 +1028,7 @@ pub fn click(source: &str, anchor: POINT) {
         SHELF => toggle_panel("shelf", anchor, || Box::new(ShelfPanel { icons: Vec::new() })),
         CLIP => toggle_panel("clip", anchor, || Box::new(ClipPanel)),
         PICKER => crate::picker::start(),
-        TIMER => {
-            if timer_left().1 {
-                stop_timer();
-            }
-            toggle_panel("timer", anchor, || Box::new(TimerPanel));
-        }
+        TIMER => toggle_panel("timer", anchor, || Box::new(TimerPanel)),
         MUSIC => {
             crate::media::refresh(None);
             toggle_panel("music", anchor, || Box::new(MusicPanel));
@@ -898,8 +1062,8 @@ pub fn context_menu(hwnd: HWND, source: &str, anchor: POINT) {
             }
             TIMER => {
                 let running = timer_left().0.is_some();
-                add(4, &format!("{} {} min", tr("Começar"), extras::num("timer_min")), !running);
-                add(5, "Parar", running);
+                add(4, &format!("{} ({} min)", tr("Começar foco"), extras::num("timer_min")), !running);
+                add(5, "Parar", running || pomo_waiting().is_some());
             }
             _ => {
                 add(6, "Tocar / pausar", crate::media::current().is_some());
@@ -919,7 +1083,7 @@ pub fn context_menu(hwnd: HWND, source: &str, anchor: POINT) {
                 crate::refresh_tools();
             }
             3 => crate::clipboard::clear(),
-            4 => start_timer(extras::num("timer_min") as u64),
+            4 => start_phase(Phase::Focus),
             5 => stop_timer(),
             6 => crate::media::refresh(Some(crate::media::Action::PlayPause)),
             7 => crate::media::refresh(Some(crate::media::Action::Next)),

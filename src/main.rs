@@ -44,6 +44,7 @@ mod tint;
 mod tooltip;
 mod topbar;
 mod topextra;
+mod toolbox;
 mod tray;
 mod update;
 mod overflow;

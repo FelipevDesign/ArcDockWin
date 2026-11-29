@@ -713,29 +713,24 @@ impl Bar {
                     self.text_item(&mut items, Kind::Space, &name, &self.text_fmt, 0.85);
                 }
             }
-            Module::Tools => {
-                let mut x = 0.0;
-                for (i, t) in crate::tools::bar_tools().into_iter().enumerate() {
-                    let g = match t {
-                        crate::tools::CLIP => 0xE77F,
-                        crate::tools::PICKER => 0xE790,
-                        _ => 0xE916,
-                    };
-                    let start = items.len();
-                    x = self.glyph_item(&mut items, x, Kind::Tool(i as u8), &[(g, 0.9)]);
-                    // Timer correndo: os minutos que faltam ao lado do relógio.
-                    if t == crate::tools::TIMER
-                        && let Some(m) = crate::tools::timer_minutes()
-                        && let Some(tl) = self.text_layout(&format!("{m}′").encode_utf16().collect::<Vec<_>>(), &self.text_fmt, 200.0)
-                    {
-                        let w = Self::text_width(&tl);
-                        let it = &mut items[start];
-                        it.text.push((tl, it.r - pad + 2.0 * s, 1.0));
-                        it.r += w + 2.0 * s;
-                        x = it.r;
+            // Um ícone só (caixa de ferramentas). Com o Pomodoro rodando, um anel de progresso
+            // no lugar do ícone (desenhado em `redraw`) e os minutos ao lado.
+            Module::Tools => match crate::tools::pomo_bar() {
+                Some((_, min, _)) => {
+                    let w = GLYPH_W * s;
+                    let mut it = Item { kind: Kind::Tool(0), l: 0.0, r: w + 2.0 * pad, text: Vec::new() };
+                    if let Some(tl) = self.text_layout(&format!("{min}′").encode_utf16().collect::<Vec<_>>(), &self.text_fmt, 200.0) {
+                        let tw = Self::text_width(&tl);
+                        it.text.push((tl, pad + w + 3.0 * s, 1.0));
+                        it.r += tw + 3.0 * s;
                     }
+                    items.push(it);
                 }
-            }
+                None => {
+                    let g = if crate::tools::pomo_waiting().is_some() { 0xE916 } else { 0xE90F };
+                    self.glyph_item(&mut items, 0.0, Kind::Tool(0), &[(g, 0.95)]);
+                }
+            },
             Module::Shot => {
                 self.glyph_item(&mut items, 0.0, Kind::Shot, &[(0xE722, 0.95)]);
             }
@@ -1030,6 +1025,32 @@ impl Bar {
                 if let Some(r) = Rect::from_xywh(x0 + dx, y0 + dy, q, q) {
                     pm.fill_rect(r, &solid(color), id, None);
                 }
+            }
+        }
+        // Pomodoro: anel que vai fechando (vermelho-tomate no foco, verde na pausa).
+        if let Some((phase, _, frac)) = crate::tools::pomo_bar()
+            && let Some(ix) = self.items.iter().position(|i| i.kind == Kind::Tool(0))
+        {
+            let it = &self.items[ix];
+            let pad = PAD * s;
+            let (cx, cy) = (it.l + pad + GLYPH_W * s / 2.0, (h - 1.0) / 2.0);
+            let r = 6.5 * s;
+            let color = if phase == crate::tools::Phase::Focus { [255, 99, 71, 255] } else { [72, 199, 116, 255] };
+            let stroke = tiny_skia::Stroke { width: 2.0 * s, line_cap: tiny_skia::LineCap::Round, ..Default::default() };
+            let faint = if item_light[ix] { [0, 0, 0, 50] } else { [255, 255, 255, 60] };
+            if let Some(p) = PathBuilder::from_circle(cx, cy, r) {
+                pm.stroke_path(&p, &solid(faint), &stroke, id, None);
+            }
+            let sweep = frac.clamp(0.001, 1.0) * std::f32::consts::TAU;
+            let mut pb = PathBuilder::new();
+            let steps = (sweep / 0.15).ceil().max(2.0) as usize;
+            for k in 0..=steps {
+                let a = -std::f32::consts::FRAC_PI_2 + sweep * k as f32 / steps as f32;
+                let (x, y) = (cx + r * a.cos(), cy + r * a.sin());
+                if k == 0 { pb.move_to(x, y) } else { pb.line_to(x, y) }
+            }
+            if let Some(p) = pb.finish() {
+                pm.stroke_path(&p, &solid(color), &stroke, id, None);
             }
         }
         // Logos de uso na mesma tinta dos glifos do item (preto ou branco conforme o fundo).
@@ -1369,6 +1390,19 @@ pub fn tools_changed() {
     }
 }
 
+/// Abre o painel de Ferramentas embaixo do ícone (fim de uma fase do Pomodoro); sem a barra
+/// ou sem o módulo, não faz nada (o ícone do dock mostra o aviso).
+pub fn open_tools_panel() {
+    if !active() || !config::module_on(Module::Tools) {
+        return;
+    }
+    if let Some(rect) = item_screen_rect(Module::Tools)
+        && !panel::is_open("ferramentas")
+    {
+        crate::tools::bar_open(rect);
+    }
+}
+
 /// Retângulo (tela) do primeiro item de um módulo na barra principal.
 pub fn item_screen_rect(m: Module) -> Option<RECT> {
     let main = MAIN.get();
@@ -1608,11 +1642,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     Some((Kind::Tray(_), _)) => tray_click(hwnd, lp, TrayButton::Left),
                     Some((Kind::Desktop, _)) => crate::apps::show_desktop(),
                     Some((Kind::Notify, _)) => crate::topextra::open_notifications(),
-                    Some((Kind::Tool(i), Some(rect))) => {
-                        if let Some(t) = crate::tools::bar_tools().get(i as usize) {
-                            crate::tools::bar_click(t, rect);
-                        }
-                    }
+                    Some((Kind::Tool(_), Some(rect))) => crate::tools::bar_open(rect),
                     Some((Kind::Keyboard, _)) => {
                         // Fora do borrow da barra: o menu roda um laço de mensagens.
                         if let Some(anchor) = with_bar(hwnd, |b| b.anchor(Kind::Keyboard)) {

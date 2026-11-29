@@ -100,3 +100,25 @@ ocultar automaticamente) e **Barra: recursos** (velocidade da rede no painel de 
 Não incomodar na Central de Controle, relógios mundiais no calendário, timer de foco liga
 o Não incomodar, aviso antes do compromisso, tempo da bateria, °C/°F).
 As páginas das Configurações agora rolam com a roda do mouse.
+
+## Ferramentas num ícone só (barra do topo)
+Com o módulo **Ferramentas** ligado, as ferramentas saem do dock e a barra mostra um ícone
+só. O painel tem abas: **Foco** (Pomodoro), **Copiados** (área de transferência), **Cores**,
+**Notas** (notas rápidas, guardadas em `notas.txt`), **Conversor** e **Captura**.
+
+- **Pomodoro**: foco, pausa curta e pausa longa a cada N focos (tempos em Configurações ›
+  Ferramentas). Anel de progresso no ícone (vermelho no foco, verde na pausa), bolinhas das
+  rodadas, pausar, +5 min, pular fase, focos de hoje e da semana e o nome da tarefa. No fim de
+  cada fase: bipe e o painel pergunta se começa a próxima (ou começa sozinha, na opção). O Não
+  incomodar liga no foco e desliga na pausa.
+- **Conversor**: contas (2400*0,18), porcentagem (15% de 80), medidas (3 h em min, 70 kg em
+  lb, 30 c em f, 5 km em mi, 2 gb em mb) e moedas (100 usd, 50 eur em brl; cotação do dia
+  por open.er-api.com, sem conta).
+- **Captura**: recortar área (com anotação), tela inteira, gravar e copiar texto da tela (OCR
+  do Windows, sem internet).
+
+## Outras correções
+- Diário `vida.log` na pasta do dock: início, saída e travamentos.
+- Volume na barra (clique, roda, botão do meio), brilho por DDC/CI e na tela do notebook,
+  Energia na Central mostra a bateria e o modo de energia.
+- Configurações em 6 seções; fundo da barra com a opção Preto e paleta nova.
