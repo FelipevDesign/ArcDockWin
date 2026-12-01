@@ -1694,7 +1694,7 @@ impl PanelContent for WeatherPanel {
                 // Próximas horas: hora, símbolo e temperatura (chance de chuva se for alta).
                 let hours: Vec<_> = w.hours.iter().take(6).collect();
                 if !hours.is_empty() {
-                    let cell = |t: String, style| Cell { text: t, style, id: None };
+                    let cell = |t: String, style| Cell { text: t, style, id: None, marks: 0 };
                     let mut cells: Vec<Cell> = Vec::new();
                     for (i, (h, ..)) in hours.iter().enumerate() {
                         cells.push(cell(if i == 0 { tr("Agora") } else { format!("{h}h") }, CellStyle::Header));
@@ -1729,19 +1729,19 @@ impl PanelContent for WeatherPanel {
                 };
                 let mut cells = Vec::new();
                 for label in [tr("Sensação"), tr("Umidade"), tr("Vento")] {
-                    cells.push(Cell { text: label, style: CellStyle::Header, id: None });
+                    cells.push(Cell { text: label, style: CellStyle::Header, id: None, marks: 0 });
                 }
                 let first = [
                     na(w.feels, &|v| format!("{v:.0}°")),
                     na(w.humidity, &|v| format!("{v:.0}%")),
                     na(w.wind, &|v| format!("{v:.0} {speed} {}", if w.wind_dir.is_nan() { "" } else { compass(w.wind_dir) })),
                 ];
-                cells.extend(first.into_iter().map(|t| Cell { text: t.trim().to_string(), style: CellStyle::Normal, id: None }));
+                cells.extend(first.into_iter().map(|t| Cell { text: t.trim().to_string(), style: CellStyle::Normal, id: None, marks: 0 }));
                 for label in [tr("Chuva hoje"), tr("Índice UV"), sun.0.clone()] {
-                    cells.push(Cell { text: label, style: CellStyle::Header, id: None });
+                    cells.push(Cell { text: label, style: CellStyle::Header, id: None, marks: 0 });
                 }
                 for t in [rain, uv, sun.1] {
-                    cells.push(Cell { text: t, style: CellStyle::Normal, id: None });
+                    cells.push(Cell { text: t, style: CellStyle::Normal, id: None, marks: 0 });
                 }
                 out.push(Widget::Separator);
                 out.push(Widget::Grid { cols: 3, cells });
@@ -1978,7 +1978,7 @@ fn ics_time(value: &str, params: &str) -> Option<(i64, bool)> {
     Some((days_from_civil(y, mo, d) * 1440 + h as i64 * 60 + mi as i64, false))
 }
 
-/// Eventos de ontem até daqui a 8 dias, com as repetições mais comuns (RRULE).
+/// Eventos de dois meses atrás até três à frente, com as repetições mais comuns (RRULE).
 fn parse_ics(text: &str, now: i64) -> Vec<CalEvent> {
     // Linhas dobradas: começam com espaço ou tab e continuam a anterior.
     let mut lines: Vec<String> = Vec::new();
@@ -1989,7 +1989,8 @@ fn parse_ics(text: &str, now: i64) -> Vec<CalEvent> {
             lines.push(l.to_string());
         }
     }
-    let (from, to) = (now - 1440, now + 8 * 1440);
+    // Dois meses para trás e três para a frente: os pontinhos do calendário e a lista de um dia.
+    let (from, to) = (now - 62 * 1440, now + 100 * 1440);
     let mut out = Vec::new();
     let mut overrides: Vec<(String, i64)> = Vec::new();
     let mut ev: Option<HashMap<String, (String, String)>> = None;
@@ -2197,6 +2198,27 @@ pub fn due_alert() -> Option<CalEvent> {
     })
 }
 
+/// Dias do mês `y`/`m` com compromisso nas agendas mostradas: (dia, um bit por agenda).
+pub fn day_marks(y: i32, m: u32) -> Vec<(u32, u8)> {
+    let first = days_from_civil(y as i64, m, 1);
+    let next = if m == 12 { days_from_civil(y as i64 + 1, 1, 1) } else { days_from_civil(y as i64, m + 1, 1) };
+    let mut out: Vec<(u32, u8)> = Vec::new();
+    for e in events_view() {
+        let a = e.start.div_euclid(1440);
+        // Fim exclusivo; um evento até 00:00 não marca o dia seguinte.
+        let b = ((e.end - 1).max(e.start)).div_euclid(1440).min(a + 40);
+        for day in a.max(first)..=b.min(next - 1) {
+            let d = (day - first + 1) as u32;
+            let bit = 1u8 << (e.cal.min(7));
+            match out.iter_mut().find(|x| x.0 == d) {
+                Some(x) => x.1 |= bit,
+                None => out.push((d, bit)),
+            }
+        }
+    }
+    out
+}
+
 // Ids altos: o calendário embute a agenda e usa os ids baixos.
 const E_URL: u32 = 7001;
 const E_CHANGE: u32 = 7002;
@@ -2250,6 +2272,36 @@ impl AgendaPanel {
         out
     }
 
+    /// Compromissos de um dia (dias desde 1970), de qualquer agenda mostrada.
+    pub fn day_widgets(&self, y: i32, m: u32, d: u32) -> Vec<Widget> {
+        let day = days_from_civil(y as i64, m, d);
+        let (a, b) = (day * 1440, (day + 1) * 1440);
+        let now = now_minutes();
+        let cals = agendas();
+        let many = cals.iter().filter(|a| a.on).count() > 1;
+        let mut out = Vec::new();
+        for e in events_view().into_iter().filter(|e| e.start < b && e.end.max(e.start + 1) > a) {
+            let mut sub = if e.all_day {
+                tr("Dia todo")
+            } else if e.start < a || e.end > b {
+                // Começa ou termina em outro dia: mostra só o que cabe neste.
+                format!("{} – {}", hhmm(e.start.max(a)), if e.end > b { "24:00".into() } else { hhmm(e.end) })
+            } else {
+                format!("{} – {}", hhmm(e.start), hhmm(e.end))
+            };
+            if many && let Some(c) = cals.get(e.cal) {
+                sub = format!("{sub} · {}", c.name);
+            }
+            let current = !e.all_day && e.start <= now && e.end > now;
+            out.push(Widget::Row { id: 0, glyph: Some(0xE787), text: e.title, sub: Some(sub), selected: current });
+        }
+        if out.is_empty() {
+            let far = (day - now.div_euclid(1440)).abs() > 60;
+            out.push(Widget::Text(tr(if far { "Fora do período carregado (2 meses para trás, 3 para a frente)" } else { "Nenhum compromisso neste dia" })));
+        }
+        out
+    }
+
     /// Próximos compromissos (até `limit`), agrupados por dia. Com mais de uma agenda, a linha
     /// "Ver" alterna entre todas juntas e cada uma.
     pub fn list_widgets(&self, limit: usize) -> Vec<Widget> {
@@ -2260,8 +2312,8 @@ impl AgendaPanel {
         let many = cals.iter().filter(|a| a.on).count() > 1;
         if many {
             let view = VIEW.lock().ok().and_then(|v| *v);
-            let name = view.and_then(|v| cals.get(v)).map_or_else(|| tr("Todas"), |a| a.name.clone());
-            out.push(Widget::Row { id: E_VIEW, glyph: Some(0xE787), text: format!("{}: {name}", tr("Agenda")), sub: Some(tr("Toque para alternar")), selected: false });
+            let name = view.and_then(|v| cals.get(v)).map_or_else(|| tr("Todas as agendas"), |a| a.name.clone());
+            out.push(Widget::Row { id: E_VIEW, glyph: Some(0xE8F4), text: name, sub: Some(tr("Clique para ver uma de cada vez")), selected: false });
         }
         // Agendas que não abriram: diz qual e por quê (o erro comum é colar o endereço público).
         let fails = FAILS.lock().map(|f| f.clone()).unwrap_or_default();

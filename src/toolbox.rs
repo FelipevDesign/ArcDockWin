@@ -89,6 +89,7 @@ impl PanelContent for ToolsPanel {
                 text: tr(name),
                 style: if *t == self.tab { CellStyle::Accent } else { CellStyle::Normal },
                 id: (*t != self.tab).then_some(TAB_ID + i as u32),
+                marks: 0,
             })
             .collect();
         let mut out = vec![Widget::Grid { cols, cells }, Widget::Separator];

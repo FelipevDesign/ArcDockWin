@@ -344,6 +344,25 @@ pub struct Cell {
     pub style: CellStyle,
     /// Com id, a célula é clicável → [`Event::Click`].
     pub id: Option<u32>,
+    /// Pontinhos embaixo do número (até 3), um por bit: cor de [`mark_color`] (ex.: dias com
+    /// compromisso, um por agenda).
+    pub marks: u8,
+}
+
+/// Cor do pontinho `i` de [`Cell::marks`]: o primeiro na cor de destaque (trocada por um azul
+/// quando ela some no fundo, como um destaque preto no tema escuro), os outros fixos.
+pub(crate) fn mark_color(i: u32, accent: [u8; 4]) -> [u8; 4] {
+    let lum = (0.2126 * accent[0] as f32 + 0.7152 * accent[1] as f32 + 0.0722 * accent[2] as f32) / 255.0;
+    let light = crate::light_theme();
+    let first = if (!light && lum < 0.3) || (light && lum > 0.85) { [66, 150, 245, 255] } else { accent };
+    match i % 6 {
+        0 => first,
+        1 => [234, 134, 0, 255],
+        2 => [16, 163, 98, 255],
+        3 => [200, 60, 160, 255],
+        4 => [120, 90, 220, 255],
+        _ => [0, 160, 190, 255],
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -355,6 +374,8 @@ pub enum CellStyle {
     Dim,
     /// Círculo na cor de destaque (ex.: hoje).
     Accent,
+    /// Contorno na cor de destaque (ex.: o dia escolhido).
+    Selected,
 }
 
 fn localize_widgets(widgets: &mut [Widget]) {
@@ -1715,12 +1736,29 @@ impl Panel {
                         if c.style == CellStyle::Accent {
                             fill(&mut pm, mx - r, my - r, 2.0 * r, 2.0 * r, r, pal.accent);
                         }
+                        if c.style == CellStyle::Selected
+                            && let Some(path) = rounded_rect(mx - r + 0.75 * s, my - r + 0.75 * s, 2.0 * r - 1.5 * s, 2.0 * r - 1.5 * s, r)
+                        {
+                            let stroke = Stroke { width: 1.5 * s, ..Default::default() };
+                            pm.stroke_path(&path, &paint(pal.accent), &stroke, tf, None);
+                        }
+                        if c.marks != 0 {
+                            let bits: Vec<u32> = (0..8).filter(|b| c.marks & (1 << b) != 0).take(3).collect();
+                            let (dr, gap) = (2.0 * s, 5.5 * s);
+                            let dy = my + 11.0 * s;
+                            let x0 = mx - gap * (bits.len() as f32 - 1.0) / 2.0;
+                            for (k, b) in bits.iter().enumerate() {
+                                let col = if c.style == CellStyle::Accent { WHITE.map(|v| (v * 255.0) as u8) } else { mark_color(*b, pal.accent) };
+                                let dx = x0 + k as f32 * gap;
+                                fill(&mut pm, dx - dr, dy - dr, 2.0 * dr, 2.0 * dr, dr, col);
+                            }
+                        }
                         if let Some(cid) = c.id {
                             zones.push(Zone { x: mx - r, y: my - r, w: 2.0 * r, h: 2.0 * r, radius: r, kind: ZoneKind::Click(cid) });
                         }
                         let (font, color) = match c.style {
                             CellStyle::Header => (Font::Small, pal.dim),
-                            CellStyle::Normal => (Font::Body, pal.ink),
+                            CellStyle::Normal | CellStyle::Selected => (Font::Body, pal.ink),
                             CellStyle::Dim => (Font::Body, pal.dim),
                             CellStyle::Accent => (Font::Bold, WHITE),
                         };

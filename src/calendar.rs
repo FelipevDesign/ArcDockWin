@@ -23,6 +23,10 @@ const DONE: u32 = 4;
 const CITY: u32 = 100;
 const AG_LINK: u32 = 5;
 const AG_REFRESH: u32 = 6;
+/// Volta da lista de um dia para os próximos compromissos.
+const DAY_CLEAR: u32 = 7;
+/// Dia clicado no mês (DAY + dia).
+const DAY: u32 = 200;
 
 /// Dia da semana (0 = domingo), algoritmo de Sakamoto.
 fn weekday(y: i32, m: u32, d: u32) -> usize {
@@ -48,6 +52,8 @@ pub struct Calendar {
     picking: bool,
     /// Agenda (link iCal) embutida embaixo do mês.
     agenda: crate::topextra::AgendaPanel,
+    /// Dia escolhido no mês mostrado (a lista mostra os compromissos dele).
+    sel: Option<u32>,
 }
 
 impl Calendar {
@@ -56,7 +62,7 @@ impl Calendar {
         let mut agenda = crate::topextra::AgendaPanel::new();
         // Sem link: mostra só o convite para conectar (o campo abre no clique).
         agenda.editing = false;
-        Self { year: t.wYear as i32, month: t.wMonth as u32, picking: false, agenda }
+        Self { year: t.wYear as i32, month: t.wMonth as u32, picking: false, agenda, sel: None }
     }
 }
 
@@ -84,8 +90,20 @@ impl PanelContent for Calendar {
         // Agenda: próximos compromissos ou o convite para conectar.
         out.push(Widget::Separator);
         if crate::topextra::has_ical() {
-            out.push(Widget::Heading { text: crate::i18n::tr("Agenda"), buttons: vec![(glyph::REFRESH, AG_REFRESH), (0xE71B, AG_LINK)] });
-            out.extend(self.agenda.list_widgets(5));
+            if let Some(d) = self.sel {
+                let (y, m) = (self.year, self.month);
+                let wd = weekday(y, m, d);
+                let text = if crate::i18n::is_english() {
+                    format!("{}, {} {}", DAYS_EN[wd], MONTHS_EN[m as usize - 1], d)
+                } else {
+                    format!("{}, {d} de {}", DAYS[wd], MONTHS[m as usize - 1])
+                };
+                out.push(Widget::Heading { text, buttons: vec![(0xE711, DAY_CLEAR)] });
+                out.extend(self.agenda.day_widgets(y, m, d));
+            } else {
+                out.push(Widget::Heading { text: crate::i18n::tr("Agenda"), buttons: vec![(glyph::REFRESH, AG_REFRESH), (0xE71B, AG_LINK)] });
+                out.extend(self.agenda.list_widgets(5));
+            }
         } else {
             out.push(Widget::Row {
                 id: AG_LINK,
@@ -119,6 +137,15 @@ impl PanelContent for Calendar {
             }
             Event::Click(AG_LINK) => {
                 self.agenda.editing = true;
+                true
+            }
+            Event::Click(DAY_CLEAR) => {
+                self.sel = None;
+                true
+            }
+            Event::Click(id) if (DAY + 1..=DAY + 31).contains(&id) => {
+                let d = id - DAY;
+                self.sel = if self.sel == Some(d) { None } else { Some(d) };
                 true
             }
             Event::Click(AG_REFRESH) => {
@@ -163,29 +190,38 @@ impl Calendar {
         let mut cells: Vec<Cell> = if crate::i18n::is_traditional_chinese() {
             ["日", "一", "二", "三", "四", "五", "六"]
                 .iter()
-                .map(|d| Cell { text: (*d).into(), style: CellStyle::Header, id: None })
+                .map(|d| Cell { text: (*d).into(), style: CellStyle::Header, id: None, marks: 0 })
                 .collect()
         } else if crate::i18n::is_english() {
-            SHORT_EN.iter().map(|d| Cell { text: (*d).into(), style: CellStyle::Header, id: None }).collect()
+            SHORT_EN.iter().map(|d| Cell { text: (*d).into(), style: CellStyle::Header, id: None, marks: 0 }).collect()
         } else {
-            SHORT.iter().map(|d| Cell { text: (*d).into(), style: CellStyle::Header, id: None }).collect()
+            SHORT.iter().map(|d| Cell { text: (*d).into(), style: CellStyle::Header, id: None, marks: 0 }).collect()
         };
         // Sempre 6 semanas (a altura não muda ao trocar de mês), com os dias vizinhos apagados.
         let first = weekday(y, m, 1) as u32;
         let (py, pm) = if m == 1 { (y - 1, 12) } else { (y, m - 1) };
         let prev_days = days_in(py, pm);
         let days = days_in(y, m);
+        // Com agenda: pontinho nos dias com compromisso (um por agenda) e o dia clicável.
+        let agenda = crate::topextra::has_ical();
+        let marks = if agenda { crate::topextra::day_marks(y, m) } else { Vec::new() };
         for i in 0..42u32 {
-            let (text, style) = if i < first {
-                (prev_days - first + i + 1, CellStyle::Dim)
-            } else if i - first < days {
-                let d = i - first + 1;
-                let today = y == ty && m == tm && d == td;
-                (d, if today { CellStyle::Accent } else { CellStyle::Normal })
+            if i < first || i - first >= days {
+                let n = if i < first { prev_days - first + i + 1 } else { i - first - days + 1 };
+                cells.push(Cell { text: n.to_string(), style: CellStyle::Dim, id: None, marks: 0 });
+                continue;
+            }
+            let d = i - first + 1;
+            let today = y == ty && m == tm && d == td;
+            let style = if today {
+                CellStyle::Accent
+            } else if self.sel == Some(d) {
+                CellStyle::Selected
             } else {
-                (i - first - days + 1, CellStyle::Dim)
+                CellStyle::Normal
             };
-            cells.push(Cell { text: text.to_string(), style, id: None });
+            let mk = marks.iter().find(|x| x.0 == d).map_or(0, |x| x.1);
+            cells.push(Cell { text: d.to_string(), style, id: agenda.then_some(DAY + d), marks: mk });
         }
 
         let month_title = if crate::i18n::is_traditional_chinese() {
@@ -208,10 +244,12 @@ impl Calendar {
     fn month_event(&mut self, ev: Event) -> bool {
         match ev {
             Event::Click(PREV) => {
+                self.sel = None;
                 (self.year, self.month) = if self.month == 1 { (self.year - 1, 12) } else { (self.year, self.month - 1) };
                 true
             }
             Event::Click(NEXT) => {
+                self.sel = None;
                 (self.year, self.month) = if self.month == 12 { (self.year + 1, 1) } else { (self.year, self.month + 1) };
                 true
             }
