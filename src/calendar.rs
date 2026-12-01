@@ -125,7 +125,7 @@ impl PanelContent for Calendar {
                 crate::topextra::refresh_events();
                 false
             }
-            Event::Click(id) | Event::Submit(id, _) | Event::Text(id, _) if crate::topextra::is_agenda_id(id) => self.agenda.event(ev),
+            Event::Click(id) | Event::Submit(id, _) | Event::Text(id, _) | Event::Toggle(id, _) if crate::topextra::is_agenda_id(id) => self.agenda.event(ev),
             Event::Click(id) if self.picking && id >= CITY => {
                 crate::topextra::toggle_city((id - CITY) as usize);
                 true

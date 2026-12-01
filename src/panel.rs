@@ -1882,6 +1882,12 @@ impl Panel {
 
     fn right_click(&mut self, lp: LPARAM) {
         let (x, y) = self.local(lp);
+        // Botão direito num campo de texto: cola.
+        if let Some(ZoneKind::Field(id)) = self.hit(x, y).map(|i| self.zones[i].kind) {
+            self.focus = Some(id);
+            self.paste();
+            return;
+        }
         if let Some(ZoneKind::Click(id)) = self.hit(x, y).map(|i| self.zones[i].kind) {
             self.emit(Event::RightClick(id));
         }
@@ -1940,7 +1946,29 @@ impl Panel {
         true
     }
 
+    /// Cola o texto da área de transferência no campo em foco (quebras de linha viram nada).
+    fn paste(&mut self) {
+        let Some(t) = crate::clipboard::paste_text() else { return };
+        let t: Vec<u16> = t.trim().encode_utf16().filter(|&c| c >= 0x20 && c != 0x7F).collect();
+        if t.is_empty() {
+            return;
+        }
+        self.edit(|f| {
+            for c in t {
+                f.text.insert(f.cursor, c);
+                f.cursor += 1;
+            }
+            true
+        });
+    }
+
     fn key_down(&mut self, vk: u16) {
+        let ctrl = unsafe { GetKeyState(i32::from(VK_CONTROL.0)) } < 0;
+        let shift = unsafe { GetKeyState(i32::from(VK_SHIFT.0)) } < 0;
+        if self.focus.is_some() && (ctrl && vk == 0x56 || shift && vk == 0x2D) {
+            self.paste();
+            return;
+        }
         match vk {
             v if v == VK_RETURN.0 => {
                 let Some(id) = self.focus else { return };

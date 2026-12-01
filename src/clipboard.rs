@@ -156,6 +156,29 @@ fn read_text() -> Option<String> {
     }
 }
 
+/// Texto atual da área de transferência, para colar (sem os filtros do histórico).
+pub fn paste_text() -> Option<String> {
+    unsafe {
+        if IsClipboardFormatAvailable(CF_UNICODETEXT).is_err() {
+            return None;
+        }
+        OpenClipboard(None).ok()?;
+        let mut out = None;
+        if let Ok(h) = GetClipboardData(CF_UNICODETEXT) {
+            let g = HGLOBAL(h.0);
+            let p = GlobalLock(g) as *const u16;
+            if !p.is_null() {
+                let max = GlobalSize(g) / 2;
+                let n = (0..max).take_while(|&i| *p.add(i) != 0).count().min(8192);
+                out = Some(String::from_utf16_lossy(std::slice::from_raw_parts(p, n)));
+                let _ = GlobalUnlock(g);
+            }
+        }
+        let _ = CloseClipboard();
+        out
+    }
+}
+
 /// Histórico: texto e se está fixado (fixados primeiro).
 pub fn items() -> Vec<(String, bool)> {
     let Ok(h) = HISTORY.lock() else { return Vec::new() };

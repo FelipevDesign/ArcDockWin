@@ -1826,22 +1826,87 @@ pub struct CalEvent {
     pub end: i64,
     pub title: String,
     pub all_day: bool,
+    /// Posição da agenda de origem em [`agendas`].
+    pub cal: usize,
+}
+
+/// Uma agenda conectada (link iCal).
+#[derive(Clone, Debug)]
+pub struct Agenda {
+    pub name: String,
+    pub url: String,
+    pub on: bool,
 }
 
 static EVENTS: Mutex<Option<Vec<CalEvent>>> = Mutex::new(None);
 static EVENTS_BUSY: Mutex<bool> = Mutex::new(false);
+/// Agenda mostrada nas listas (`None`: todas juntas).
+static VIEW: Mutex<Option<usize>> = Mutex::new(None);
 
+/// Agendas conectadas. Guardadas em `ical_list` (`1|nome|link;0|nome|link`); o link único das
+/// versões anteriores (`ical_url`) vira a primeira agenda.
+pub fn agendas() -> Vec<Agenda> {
+    if let Some(v) = config::raw("ical_list") {
+        return v
+            .split(';')
+            .filter_map(|e| {
+                let mut p = e.splitn(3, '|');
+                let on = p.next()? == "1";
+                let name = p.next()?.to_string();
+                let url = p.next()?.to_string();
+                url.starts_with("https://").then_some(Agenda { name, url, on })
+            })
+            .collect();
+    }
+    match config::raw("ical_url") {
+        Some(u) if u.starts_with("https://") => vec![Agenda { name: "Agenda".into(), url: u, on: true }],
+        _ => Vec::new(),
+    }
+}
+
+fn save_agendas(list: &[Agenda]) {
+    let v = if list.is_empty() {
+        "-".to_string()
+    } else {
+        list.iter()
+            .map(|a| {
+                let name = a.name.replace([';', '|'], " ");
+                let url = a.url.replace(';', "%3B").replace('|', "%7C");
+                format!("{}|{}|{}", if a.on { 1 } else { 0 }, name, url)
+            })
+            .collect::<Vec<_>>()
+            .join(";")
+    };
+    config::set_raw("ical_list", v);
+    // Posições mudaram: esquece o que veio antes e lê de novo.
+    if let Ok(mut e) = EVENTS.lock() {
+        *e = None;
+    }
+    if let Ok(mut v) = VIEW.lock() {
+        *v = None;
+    }
+    refresh_events();
+}
+
+/// Todos os compromissos das agendas ligadas, em ordem de horário.
 pub fn events() -> Vec<CalEvent> {
     EVENTS.lock().ok().and_then(|e| e.clone()).unwrap_or_default()
 }
 
-pub fn has_ical() -> bool {
-    config::raw("ical_url").is_some_and(|u| u.starts_with("https://"))
+/// Compromissos da agenda escolhida em "Ver" (ou de todas).
+fn events_view() -> Vec<CalEvent> {
+    let view = VIEW.lock().ok().and_then(|v| *v);
+    events().into_iter().filter(|e| view.is_none_or(|v| e.cal == v)).collect()
 }
 
-/// Busca a agenda numa thread (uma de cada vez).
+pub fn has_ical() -> bool {
+    !agendas().is_empty()
+}
+
+/// Busca as agendas ligadas numa thread (uma rodada de cada vez).
 pub fn refresh_events() {
-    if !has_ical() {
+    let list = agendas();
+    if list.is_empty() {
         return;
     }
     {
@@ -1851,17 +1916,29 @@ pub fn refresh_events() {
         }
         *busy = true;
     }
-    std::thread::spawn(|| {
-        let list = config::raw("ical_url").and_then(|u| {
-            let rest = u.strip_prefix("https://")?;
-            let (host, path) = rest.split_at(rest.find('/')?);
-            let (status, body) = crate::usage::http_get(PCWSTR(wide(host).as_ptr()), PCWSTR(wide(path).as_ptr()), "")?;
-            (status == 200).then(|| parse_ics(&String::from_utf8_lossy(&body), now_minutes()))
-        });
-        if let Some(list) = list
-            && let Ok(mut slot) = EVENTS.lock()
-        {
-            *slot = Some(list);
+    std::thread::spawn(move || {
+        let old = events();
+        let now = now_minutes();
+        let mut all: Vec<CalEvent> = Vec::new();
+        for (i, a) in list.iter().enumerate().filter(|(_, a)| a.on) {
+            let got = (|| {
+                let rest = a.url.strip_prefix("https://")?;
+                let (host, path) = rest.split_at(rest.find('/')?);
+                let (status, body) = crate::usage::http_get(PCWSTR(wide(host).as_ptr()), PCWSTR(wide(path).as_ptr()), "")?;
+                (status == 200).then(|| parse_ics(&String::from_utf8_lossy(&body), now))
+            })();
+            match got {
+                Some(mut ev) => {
+                    ev.iter_mut().for_each(|e| e.cal = i);
+                    all.extend(ev);
+                }
+                // Falhou (sem rede, por exemplo): mantém o que já tinha dessa agenda.
+                None => all.extend(old.iter().filter(|e| e.cal == i).cloned()),
+            }
+        }
+        all.sort_by_key(|e| e.start);
+        if let Ok(mut slot) = EVENTS.lock() {
+            *slot = Some(all);
         }
         if let Ok(mut busy) = EVENTS_BUSY.lock() {
             *busy = false;
@@ -1961,7 +2038,7 @@ fn parse_ics(text: &str, now: i64) -> Vec<CalEvent> {
             if !is_override && e.contains_key("RRULE") && overrides.iter().any(|o| o.0 == uid && o.1 == s) {
                 continue;
             }
-            out.push(CalEvent { start: s, end: s + len, title: title.clone(), all_day });
+            out.push(CalEvent { start: s, end: s + len, title: title.clone(), all_day, cal: 0 });
         }
     }
     out.sort_by_key(|e| e.start);
@@ -2115,42 +2192,68 @@ const E_URL: u32 = 7001;
 const E_CHANGE: u32 = 7002;
 const E_REFRESH: u32 = 7003;
 const E_CANCEL: u32 = 7004;
+const E_VIEW: u32 = 7005;
+const E_NAME: u32 = 7006;
+/// Liga/desliga a agenda `i` (E_TOGGLE + i) e remove (E_DELETE + i).
+const E_TOGGLE: u32 = 7100;
+const E_DELETE: u32 = 7200;
 
 /// Ids da agenda (para quem a embute, como o calendário, saber o que repassar).
 pub fn is_agenda_id(id: u32) -> bool {
-    (E_URL..=E_CANCEL).contains(&id)
+    (E_URL..E_DELETE + 100).contains(&id)
 }
 
 pub struct AgendaPanel {
     pub editing: bool,
+    /// Nome e link digitados para a próxima agenda.
+    new_name: String,
+    new_url: String,
 }
 
 impl AgendaPanel {
     pub fn new() -> Self {
-        Self { editing: !has_ical() }
+        Self { editing: !has_ical(), new_name: String::new(), new_url: String::new() }
     }
 
-    /// Campo para colar o link iCal, com o passo a passo do Google e do Outlook.
+    /// Gerenciar as agendas: ligar, desligar, remover e adicionar (link + nome opcional).
     pub fn edit_widgets(&self) -> Vec<Widget> {
-        let mut out = vec![
-            Widget::Heading { text: tr("Conectar agenda"), buttons: Vec::new() },
-            Widget::Text(tr("Cole o link secreto da agenda no formato iCal e aperte Enter.")),
-            Widget::Field { id: E_URL, placeholder: "https://…/basic.ics".into(), password: true },
-            Widget::Label(tr("Google Agenda")),
-            Widget::Text(tr("No computador: Configurações › clique na sua agenda › Integrar agenda › Endereço secreto no formato iCal.")),
-            Widget::Label(tr("Outlook")),
-            Widget::Text(tr("Configurações › Calendário › Calendários compartilhados › Publicar um calendário › link ICS.")),
-        ];
+        let list = agendas();
+        let mut out = vec![Widget::Heading { text: tr(if list.is_empty() { "Conectar agenda" } else { "Agendas" }), buttons: Vec::new() }];
+        for (i, a) in list.iter().enumerate() {
+            out.push(Widget::Toggle { id: E_TOGGLE + i as u32, text: a.name.clone(), on: a.on, icon: None });
+        }
+        for (i, a) in list.iter().enumerate() {
+            out.push(Widget::Row { id: E_DELETE + i as u32, glyph: Some(0xE74D), text: format!("{} {}", tr("Remover"), a.name), sub: None, selected: false });
+        }
+        if !list.is_empty() {
+            out.push(Widget::Separator);
+            out.push(Widget::Label(tr("Adicionar outra agenda")));
+        }
+        out.push(Widget::Text(tr("Cole o link secreto da agenda (formato iCal) e aperte Enter. Botão direito no campo também cola.")));
+        out.push(Widget::Field { id: E_URL, placeholder: "https://…/basic.ics".into(), password: false });
+        out.push(Widget::Field { id: E_NAME, placeholder: tr("Nome (opcional, ex.: Trabalho)"), password: false });
+        out.push(Widget::Label(tr("Google Agenda")));
+        out.push(Widget::Text(tr("No computador: Configurações › clique na sua agenda › Integrar agenda › Endereço secreto no formato iCal.")));
+        out.push(Widget::Label(tr("Outlook")));
+        out.push(Widget::Text(tr("Configurações › Calendário › Calendários compartilhados › Publicar um calendário › link ICS.")));
         out.push(Widget::Row { id: E_CANCEL, glyph: Some(0xE72B), text: tr("Voltar"), sub: None, selected: false });
         out
     }
 
-    /// Próximos compromissos (até `limit`), agrupados por dia.
+    /// Próximos compromissos (até `limit`), agrupados por dia. Com mais de uma agenda, a linha
+    /// "Ver" alterna entre todas juntas e cada uma.
     pub fn list_widgets(&self, limit: usize) -> Vec<Widget> {
         let now = now_minutes();
         let today = now.div_euclid(1440);
         let mut out = Vec::new();
-        let list: Vec<CalEvent> = events().into_iter().filter(|e| e.end > now).take(limit).collect();
+        let cals = agendas();
+        let many = cals.iter().filter(|a| a.on).count() > 1;
+        if many {
+            let view = VIEW.lock().ok().and_then(|v| *v);
+            let name = view.and_then(|v| cals.get(v)).map_or_else(|| tr("Todas"), |a| a.name.clone());
+            out.push(Widget::Row { id: E_VIEW, glyph: Some(0xE787), text: format!("{}: {name}", tr("Agenda")), sub: Some(tr("Toque para alternar")), selected: false });
+        }
+        let list: Vec<CalEvent> = events_view().into_iter().filter(|e| e.end > now).take(limit).collect();
         let mut last_day = None;
         for e in &list {
             let day = e.start.div_euclid(1440).max(today);
@@ -2166,7 +2269,10 @@ impl AgendaPanel {
                 };
                 out.push(Widget::Label(label));
             }
-            let sub = if e.all_day { tr("Dia todo") } else { format!("{} – {}", hhmm(e.start), hhmm(e.end)) };
+            let mut sub = if e.all_day { tr("Dia todo") } else { format!("{} – {}", hhmm(e.start), hhmm(e.end)) };
+            if many && let Some(a) = cals.get(e.cal) {
+                sub = format!("{sub} · {}", a.name);
+            }
             let current = !e.all_day && e.start <= now;
             out.push(Widget::Row { id: 0, glyph: Some(0xE787), text: e.title.clone(), sub: Some(sub), selected: current });
         }
@@ -2191,20 +2297,64 @@ impl PanelContent for AgendaPanel {
         let mut out = self.list_widgets(10);
         out.push(Widget::Separator);
         out.push(Widget::Row { id: E_REFRESH, glyph: Some(glyph::REFRESH), text: tr("Atualizar"), sub: None, selected: false });
-        out.push(Widget::Row { id: E_CHANGE, glyph: Some(0xE71B), text: tr("Trocar o link da agenda"), sub: None, selected: false });
+        out.push(Widget::Row { id: E_CHANGE, glyph: Some(0xE71B), text: tr("Gerenciar agendas"), sub: None, selected: false });
         out
     }
     fn event(&mut self, ev: Event) -> bool {
         match ev {
-            Event::Submit(E_URL, text) => {
-                let url = text.trim().replace("webcal://", "https://");
+            Event::Text(E_NAME, text) => {
+                self.new_name = text.to_string();
+                false
+            }
+            Event::Text(E_URL, text) => {
+                self.new_url = text.to_string();
+                false
+            }
+            Event::Submit(E_URL | E_NAME, _) => {
+                // Enter em qualquer um dos dois campos adiciona (o link precisa estar preenchido).
+                let url = self.new_url.trim().replace("webcal://", "https://");
                 if url.starts_with("https://") {
-                    config::set_raw("ical_url", url);
+                    let mut list = agendas();
+                    let name = self.new_name.trim();
+                    let name = if name.is_empty() { format!("{} {}", tr("Agenda"), list.len() + 1) } else { name.to_string() };
+                    list.push(Agenda { name, url, on: true });
+                    self.new_name.clear();
+                    self.new_url.clear();
+                    save_agendas(&list);
                     self.editing = false;
-                    refresh_events();
                     return true;
                 }
                 false
+            }
+            Event::Toggle(id, on) if (E_TOGGLE..E_TOGGLE + 100).contains(&id) => {
+                let mut list = agendas();
+                if let Some(a) = list.get_mut((id - E_TOGGLE) as usize) {
+                    a.on = on;
+                    save_agendas(&list);
+                }
+                true
+            }
+            Event::Click(id) if (E_DELETE..E_DELETE + 100).contains(&id) => {
+                let mut list = agendas();
+                let i = (id - E_DELETE) as usize;
+                if i < list.len() {
+                    list.remove(i);
+                    save_agendas(&list);
+                    self.editing = !list.is_empty() || self.editing;
+                }
+                true
+            }
+            Event::Click(E_VIEW) => {
+                let n = agendas().len();
+                if let Ok(mut v) = VIEW.lock() {
+                    // Todas → 1ª → 2ª … → todas.
+                    *v = match *v {
+                        None if n > 0 => Some(0),
+                        Some(i) if i + 1 < n => Some(i + 1),
+                        _ => None,
+                    };
+                }
+                true
             }
             Event::Click(E_CHANGE) => {
                 self.editing = true;
