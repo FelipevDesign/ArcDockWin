@@ -1842,6 +1842,8 @@ static EVENTS: Mutex<Option<Vec<CalEvent>>> = Mutex::new(None);
 static EVENTS_BUSY: Mutex<bool> = Mutex::new(false);
 /// Agenda mostrada nas listas (`None`: todas juntas).
 static VIEW: Mutex<Option<usize>> = Mutex::new(None);
+/// Agendas que não puderam ser lidas na última rodada: (posição, código HTTP; 0 = sem resposta).
+static FAILS: Mutex<Vec<(usize, u16)>> = Mutex::new(Vec::new());
 
 /// Agendas conectadas. Guardadas em `ical_list` (`1|nome|link;0|nome|link`); o link único das
 /// versões anteriores (`ical_url`) vira a primeira agenda.
@@ -1920,21 +1922,29 @@ pub fn refresh_events() {
         let old = events();
         let now = now_minutes();
         let mut all: Vec<CalEvent> = Vec::new();
+        let mut fails: Vec<(usize, u16)> = Vec::new();
         for (i, a) in list.iter().enumerate().filter(|(_, a)| a.on) {
             let got = (|| {
                 let rest = a.url.strip_prefix("https://")?;
                 let (host, path) = rest.split_at(rest.find('/')?);
                 let (status, body) = crate::usage::http_get(PCWSTR(wide(host).as_ptr()), PCWSTR(wide(path).as_ptr()), "")?;
-                (status == 200).then(|| parse_ics(&String::from_utf8_lossy(&body), now))
+                Some((status, body))
             })();
             match got {
-                Some(mut ev) => {
+                Some((200, body)) => {
+                    let mut ev = parse_ics(&String::from_utf8_lossy(&body), now);
                     ev.iter_mut().for_each(|e| e.cal = i);
                     all.extend(ev);
                 }
-                // Falhou (sem rede, por exemplo): mantém o que já tinha dessa agenda.
-                None => all.extend(old.iter().filter(|e| e.cal == i).cloned()),
+                other => {
+                    // Falhou (sem rede, link errado): mantém o que já tinha dessa agenda.
+                    fails.push((i, other.map_or(0, |(st, _)| st as u16)));
+                    all.extend(old.iter().filter(|e| e.cal == i).cloned());
+                }
             }
+        }
+        if let Ok(mut f) = FAILS.lock() {
+            *f = fails;
         }
         all.sort_by_key(|e| e.start);
         if let Ok(mut slot) = EVENTS.lock() {
@@ -2252,6 +2262,20 @@ impl AgendaPanel {
             let view = VIEW.lock().ok().and_then(|v| *v);
             let name = view.and_then(|v| cals.get(v)).map_or_else(|| tr("Todas"), |a| a.name.clone());
             out.push(Widget::Row { id: E_VIEW, glyph: Some(0xE787), text: format!("{}: {name}", tr("Agenda")), sub: Some(tr("Toque para alternar")), selected: false });
+        }
+        // Agendas que não abriram: diz qual e por quê (o erro comum é colar o endereço público).
+        let fails = FAILS.lock().map(|f| f.clone()).unwrap_or_default();
+        for (i, st) in fails {
+            if let Some(a) = cals.get(i) {
+                let why = if a.url.contains("/public/") {
+                    tr("este é o endereço público; use o \"Endereço secreto no formato iCal\"")
+                } else if st == 0 {
+                    tr("sem resposta")
+                } else {
+                    format!("{} {st}", tr("erro"))
+                };
+                out.push(Widget::Text(format!("{}: {why}", a.name)));
+            }
         }
         let list: Vec<CalEvent> = events_view().into_iter().filter(|e| e.end > now).take(limit).collect();
         let mut last_day = None;
