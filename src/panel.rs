@@ -376,6 +376,8 @@ pub enum CellStyle {
     Accent,
     /// Contorno na cor de destaque (ex.: o dia escolhido).
     Selected,
+    /// Aba escolhida: texto forte e um traço curto na cor de destaque embaixo.
+    Tab,
 }
 
 fn localize_widgets(widgets: &mut [Widget]) {
@@ -646,6 +648,13 @@ pub(crate) struct Palette {
 }
 
 impl Palette {
+    /// Texto sobre a cor de destaque: preto num destaque claro (tema escuro), branco num escuro.
+    pub(crate) fn on_accent(&self) -> [f32; 4] {
+        let a = self.accent;
+        let lum = (0.2126 * a[0] as f32 + 0.7152 * a[1] as f32 + 0.0722 * a[2] as f32) / 255.0;
+        if lum > 0.55 { [0.0, 0.0, 0.0, 0.9] } else { WHITE }
+    }
+
     pub(crate) fn new() -> Self {
         let accent = crate::accent_color().unwrap_or([0, 120, 212, 255]);
         if crate::light_theme() {
@@ -1353,7 +1362,7 @@ impl Panel {
                         let ry = y + k as f32 * rh;
                         let (zy, zh) = (ry + 2.0 * s, rh - 4.0 * s);
                         let sel = *selected == Some(k);
-                        let ink = if sel { WHITE } else { pal.ink };
+                        let ink = if sel { pal.on_accent() } else { pal.ink };
                         // Botão da linha: encosta na dica pela largura real do texto dela. A zona
                         // dele vem antes da zona da linha para o clique cair nele.
                         let content_r = right - bar - inset;
@@ -1586,7 +1595,7 @@ impl Panel {
                     let (by, bh) = (y + 4.0 * s, 32.0 * s);
                     fill(&mut pm, left, by, right - left, bh, 6.0 * s, if *primary { pal.accent } else { pal.control });
                     zones.push(Zone { x: left, y: by, w: right - left, h: bh, radius: 6.0 * s, kind: ZoneKind::Click(*bid) });
-                    let color = if *primary { WHITE } else { pal.ink };
+                    let color = if *primary { pal.on_accent() } else { pal.ink };
                     texts.push(mk(t, Font::Body, [left, by, right - left, bh], DWRITE_TEXT_ALIGNMENT_CENTER, color));
                 }
                 Widget::Banner { glyph: g, image, text: t, sub } => {
@@ -1736,6 +1745,10 @@ impl Panel {
                         if c.style == CellStyle::Accent {
                             fill(&mut pm, mx - r, my - r, 2.0 * r, 2.0 * r, r, pal.accent);
                         }
+                        if c.style == CellStyle::Tab {
+                            let (tw, th) = (16.0 * s, 3.0 * s);
+                            fill(&mut pm, mx - tw / 2.0, cy + ch - th - 1.0 * s, tw, th, th / 2.0, pal.accent);
+                        }
                         if c.style == CellStyle::Selected
                             && let Some(path) = rounded_rect(mx - r + 0.75 * s, my - r + 0.75 * s, 2.0 * r - 1.5 * s, 2.0 * r - 1.5 * s, r)
                         {
@@ -1748,7 +1761,7 @@ impl Panel {
                             let dy = my + 11.0 * s;
                             let x0 = mx - gap * (bits.len() as f32 - 1.0) / 2.0;
                             for (k, b) in bits.iter().enumerate() {
-                                let col = if c.style == CellStyle::Accent { WHITE.map(|v| (v * 255.0) as u8) } else { mark_color(*b, pal.accent) };
+                                let col = if c.style == CellStyle::Accent { pal.on_accent().map(|v| (v * 255.0) as u8) } else { mark_color(*b, pal.accent) };
                                 let dx = x0 + k as f32 * gap;
                                 fill(&mut pm, dx - dr, dy - dr, 2.0 * dr, 2.0 * dr, dr, col);
                             }
@@ -1760,7 +1773,8 @@ impl Panel {
                             CellStyle::Header => (Font::Small, pal.dim),
                             CellStyle::Normal | CellStyle::Selected => (Font::Body, pal.ink),
                             CellStyle::Dim => (Font::Body, pal.dim),
-                            CellStyle::Accent => (Font::Bold, WHITE),
+                            CellStyle::Accent => (Font::Bold, pal.on_accent()),
+                            CellStyle::Tab => (Font::Bold, pal.ink),
                         };
                         texts.push(mk(&c.text, font, [cx, cy, cw, ch], DWRITE_TEXT_ALIGNMENT_CENTER, color));
                     }

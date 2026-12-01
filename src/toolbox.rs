@@ -87,7 +87,7 @@ impl PanelContent for ToolsPanel {
             .enumerate()
             .map(|(i, (t, name))| crate::panel::Cell {
                 text: tr(name),
-                style: if *t == self.tab { CellStyle::Accent } else { CellStyle::Normal },
+                style: if *t == self.tab { CellStyle::Tab } else { CellStyle::Normal },
                 id: (*t != self.tab).then_some(TAB_ID + i as u32),
                 marks: 0,
             })
