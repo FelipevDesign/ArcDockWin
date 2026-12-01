@@ -2180,7 +2180,11 @@ fn run() -> windows::core::Result<()> {
             start_tray();
         }
         wallpaper::apply();
-        wallpaper::prewarm();
+        // Miniaturas da galeria (placa de vídeo + memória): só para quem usa o plano de
+        // fundo animado; os outros as geram ao abrir a galeria.
+        if wallpaper::current_name().is_some() {
+            wallpaper::prewarm();
+        }
         minimize::init();
         winkey::config_changed();
         launcher::preload();
