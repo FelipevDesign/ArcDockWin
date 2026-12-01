@@ -2141,9 +2141,7 @@ impl AgendaPanel {
             Widget::Label(tr("Outlook")),
             Widget::Text(tr("Configurações › Calendário › Calendários compartilhados › Publicar um calendário › link ICS.")),
         ];
-        if has_ical() {
-            out.push(Widget::Row { id: E_CANCEL, glyph: Some(0xE72B), text: tr("Voltar"), sub: None, selected: false });
-        }
+        out.push(Widget::Row { id: E_CANCEL, glyph: Some(0xE72B), text: tr("Voltar"), sub: None, selected: false });
         out
     }
 
