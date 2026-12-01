@@ -2110,41 +2110,49 @@ pub fn due_alert() -> Option<CalEvent> {
     })
 }
 
-const E_URL: u32 = 1;
-const E_CHANGE: u32 = 2;
-const E_REFRESH: u32 = 3;
+// Ids altos: o calendário embute a agenda e usa os ids baixos.
+const E_URL: u32 = 7001;
+const E_CHANGE: u32 = 7002;
+const E_REFRESH: u32 = 7003;
+const E_CANCEL: u32 = 7004;
+
+/// Ids da agenda (para quem a embute, como o calendário, saber o que repassar).
+pub fn is_agenda_id(id: u32) -> bool {
+    (E_URL..=E_CANCEL).contains(&id)
+}
 
 pub struct AgendaPanel {
-    editing: bool,
+    pub editing: bool,
 }
 
 impl AgendaPanel {
     pub fn new() -> Self {
         Self { editing: !has_ical() }
     }
-}
 
-impl PanelContent for AgendaPanel {
-    fn width(&self) -> f32 {
-        300.0
-    }
-    fn centered(&self) -> bool {
-        true
-    }
-    fn build(&mut self) -> Vec<Widget> {
-        if self.editing {
-            return vec![
-                Widget::Heading { text: tr("Agenda"), buttons: Vec::new() },
-                Widget::Text(tr(
-                    "Cole o endereço secreto no formato iCal da sua agenda. No Google Agenda: Configurações › a sua agenda › Integrar agenda › Endereço secreto no formato iCal.",
-                )),
-                Widget::Field { id: E_URL, placeholder: "https://calendar.google.com/…/basic.ics".into(), password: true },
-            ];
+    /// Campo para colar o link iCal, com o passo a passo do Google e do Outlook.
+    pub fn edit_widgets(&self) -> Vec<Widget> {
+        let mut out = vec![
+            Widget::Heading { text: tr("Conectar agenda"), buttons: Vec::new() },
+            Widget::Text(tr("Cole o link secreto da agenda no formato iCal e aperte Enter.")),
+            Widget::Field { id: E_URL, placeholder: "https://…/basic.ics".into(), password: true },
+            Widget::Label(tr("Google Agenda")),
+            Widget::Text(tr("No computador: Configurações › clique na sua agenda › Integrar agenda › Endereço secreto no formato iCal.")),
+            Widget::Label(tr("Outlook")),
+            Widget::Text(tr("Configurações › Calendário › Calendários compartilhados › Publicar um calendário › link ICS.")),
+        ];
+        if has_ical() {
+            out.push(Widget::Row { id: E_CANCEL, glyph: Some(0xE72B), text: tr("Voltar"), sub: None, selected: false });
         }
+        out
+    }
+
+    /// Próximos compromissos (até `limit`), agrupados por dia.
+    pub fn list_widgets(&self, limit: usize) -> Vec<Widget> {
         let now = now_minutes();
         let today = now.div_euclid(1440);
         let mut out = Vec::new();
-        let list: Vec<CalEvent> = events().into_iter().filter(|e| e.end > now).take(10).collect();
+        let list: Vec<CalEvent> = events().into_iter().filter(|e| e.end > now).take(limit).collect();
         let mut last_day = None;
         for e in &list {
             let day = e.start.div_euclid(1440).max(today);
@@ -2167,6 +2175,22 @@ impl PanelContent for AgendaPanel {
         if list.is_empty() {
             out.push(Widget::Text(tr("Nenhum compromisso nos próximos dias")));
         }
+        out
+    }
+}
+
+impl PanelContent for AgendaPanel {
+    fn width(&self) -> f32 {
+        300.0
+    }
+    fn centered(&self) -> bool {
+        true
+    }
+    fn build(&mut self) -> Vec<Widget> {
+        if self.editing {
+            return self.edit_widgets();
+        }
+        let mut out = self.list_widgets(10);
         out.push(Widget::Separator);
         out.push(Widget::Row { id: E_REFRESH, glyph: Some(glyph::REFRESH), text: tr("Atualizar"), sub: None, selected: false });
         out.push(Widget::Row { id: E_CHANGE, glyph: Some(0xE71B), text: tr("Trocar o link da agenda"), sub: None, selected: false });
@@ -2186,6 +2210,10 @@ impl PanelContent for AgendaPanel {
             }
             Event::Click(E_CHANGE) => {
                 self.editing = true;
+                true
+            }
+            Event::Click(E_CANCEL) => {
+                self.editing = false;
                 true
             }
             Event::Click(E_REFRESH) => {
@@ -2290,4 +2318,104 @@ pub fn world_rows(base_id: u32) -> Vec<Widget> {
             })
         })
         .collect()
+}
+
+// ---------------------------------------------------------------------------------------------
+// Menus Arquivo e Editar do app em foco (ideia do fork de GustavoFFranco), ao lado do nome do
+// app. Se o app tem barra de menus de verdade, abre a dele; senão, um menu com os atalhos
+// comuns (Ctrl+N, Ctrl+S, Ctrl+C...), mandados para o app.
+
+const MENU_TITLES: [&[&str]; 2] = [&["file", "arquivo", "ficheiro"], &["edit", "editar", "edição"]];
+
+/// Abre o menu nativo do app (Alt + a letra do menu); `false` se o app não tem um.
+pub fn app_native_menu(which: u8) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GetMenu, GetMenuItemCount, GetMenuStringW, GetSubMenu, MF_BYPOSITION, SC_KEYMENU, WM_SYSCOMMAND};
+    let Some(app) = focus() else { return false };
+    let target = HWND(app.hwnd as _);
+    unsafe {
+        let bar = GetMenu(target);
+        if bar.is_invalid() {
+            return false;
+        }
+        for i in 0..GetMenuItemCount(Some(bar)) {
+            if GetSubMenu(bar, i).is_invalid() {
+                continue;
+            }
+            let mut buf = [0u16; 128];
+            let n = GetMenuStringW(bar, i as u32, Some(&mut buf), MF_BYPOSITION) as usize;
+            let title = String::from_utf16_lossy(&buf[..n]);
+            let name = title.split("(&").next().unwrap_or("").replace('&', "").trim().to_lowercase();
+            if MENU_TITLES[which as usize].contains(&name.as_str())
+                && let Some((_, rest)) = title.split_once('&')
+                && let Some(key) = rest.chars().next().filter(char::is_ascii_alphanumeric)
+            {
+                return PostMessageW(Some(target), WM_SYSCOMMAND, WPARAM(SC_KEYMENU as usize), LPARAM(key.to_ascii_lowercase() as isize)).is_ok();
+            }
+        }
+    }
+    false
+}
+
+pub struct EditMenu {
+    which: u8,
+    target: isize,
+}
+
+impl EditMenu {
+    pub fn new(which: u8) -> Self {
+        Self { which, target: focus().map_or(0, |a| a.hwnd) }
+    }
+    fn commands(&self) -> &'static [(&'static str, u16, u8)] {
+        if self.which == 0 {
+            &[("Novo", 0xE710, b'N'), ("Abrir…", 0xE8E5, b'O'), ("Salvar", 0xE74E, b'S'), ("Imprimir…", 0xE749, b'P')]
+        } else {
+            &[
+                ("Desfazer", 0xE7A7, b'Z'),
+                ("Refazer", 0xE7A6, b'Y'),
+                ("Recortar", 0xE8C6, b'X'),
+                ("Copiar", 0xE8C8, b'C'),
+                ("Colar", 0xE77F, b'V'),
+                ("Selecionar tudo", 0xE8B3, b'A'),
+                ("Localizar…", 0xE721, b'F'),
+            ]
+        }
+    }
+}
+
+impl PanelContent for EditMenu {
+    fn width(&self) -> f32 {
+        220.0
+    }
+    fn left_aligned(&self) -> bool {
+        true
+    }
+    fn build(&mut self) -> Vec<Widget> {
+        self.commands()
+            .iter()
+            .enumerate()
+            .map(|(i, (t, g, k))| Widget::Row {
+                id: i as u32 + 1,
+                glyph: Some(*g),
+                text: tr(t),
+                sub: Some(format!("Ctrl+{}", *k as char)),
+                selected: false,
+            })
+            .collect()
+    }
+    fn event(&mut self, ev: Event) -> bool {
+        let Event::Click(id) = ev else { return false };
+        let Some(&(_, _, key)) = self.commands().get(id as usize - 1) else { return false };
+        let target = self.target;
+        panel::close();
+        // Volta o foco para o app e manda o atalho.
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(120));
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(HWND(target as _));
+            }
+            std::thread::sleep(Duration::from_millis(60));
+            keys(&[windows::Win32::UI::Input::KeyboardAndMouse::VK_CONTROL, VIRTUAL_KEY(key as u16)]);
+        });
+        false
+    }
 }

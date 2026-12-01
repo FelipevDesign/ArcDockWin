@@ -45,6 +45,7 @@ mod tint;
 mod tooltip;
 mod topbar;
 mod topextra;
+mod peripherals;
 mod toolbox;
 mod tray;
 mod update;
@@ -1771,13 +1772,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 LRESULT(0)
             }
             WM_MOUSEMOVE => {
-                // App com 2+ janelas sob o mouse: a prévia delas abre depois de uma pequena espera.
+                // App com janelas abertas sob o mouse (2+, ou 1 com a opção ligada): a prévia delas abre depois de uma pequena espera.
                 let preview_target = with_dock(hwnd, |d| {
                     if d.drag.busy() {
                         return None;
                     }
                     let i = d.hit(mouse_x(lp))?;
-                    let app = d.apps.get(i).filter(|a| a.windows.len() >= 2)?;
+                    let app = d.apps.get(i).filter(|a| a.windows.len() >= preview::min_windows())?;
                     Some(preview::Target { key: app.key.clone(), windows: app.windows.clone(), anchor: d.menu_anchor(i)? })
                 })
                 .flatten();

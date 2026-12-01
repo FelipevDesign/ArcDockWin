@@ -447,7 +447,8 @@ fn blocks(page: usize) -> Vec<Block> {
                 &["fx_style", "fx_dot_level", "fx_progress"],
                 &["fx_glow", "fx_glow_level", "fx_dyncolor", "fx_dyncolor_level"],
                 &["fx_islands", "fx_islands_gap"],
-                &["dock_fullscreen", "preview_close"],
+                &["preview_single", "preview_close"],
+                &["dock_fullscreen"],
             ]));
             out.push(Block::Label("Ícones fixados"));
             out.extend(ext_cards(&[&["pin_heal", "pin_drop", "pin_folder_stack", "pin_profiles"]]));
@@ -484,6 +485,7 @@ fn blocks(page: usize) -> Vec<Block> {
             out.extend(ext_cards(&[
                 &["bar_style", "bar_color", "bar_opacity", "bar_blur", "bar_line", "bar_radius"],
                 &["bar_ink", "bar_shadow", "bar_dyncolor", "bar_autohide"],
+                &["bar_app_menus"],
             ]));
             out.push(Block::Label("Itens da barra"));
             out.push(Block::Preview);
@@ -493,6 +495,10 @@ fn blocks(page: usize) -> Vec<Block> {
                 Row::Toggle(Opt::Clock24, "Relógio em 24 horas", config::clock_24h()),
                 Row::Toggle(Opt::ClockSeconds, "Mostrar segundos", config::clock_seconds()),
                 Row::Toggle(Opt::ClockDate, "Mostrar a data", config::clock_date()),
+                Row::Info(
+                    "Agenda (link iCal)",
+                    crate::i18n::tr(if crate::topextra::has_ical() { "Conectada" } else { "Conecte no calendário do relógio" }),
+                ),
             ]));
             out.extend(ext_cards(&[&["bar_world", "bar_event_alert"]]));
             out.push(Block::Label("Recursos"));

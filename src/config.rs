@@ -335,6 +335,8 @@ pub enum Module {
     Notify,
     /// Volume: clique abre o som, a roda muda, o botão do meio silencia.
     Volume,
+    /// Bateria dos periféricos Bluetooth (mouse, fones, teclado).
+    Peripherals,
 }
 
 /// Zona da barra: a ordem dos módulos vale dentro de cada uma.
@@ -367,7 +369,7 @@ impl Zone {
 }
 
 impl Module {
-    pub const ALL: [Module; 18] = [
+    pub const ALL: [Module; 19] = [
         // Os da esquerda antes do CPU/RAM: com a mesma ordem gravada, o índice decide.
         Module::Menu,
         Module::App,
@@ -387,6 +389,7 @@ impl Module {
         Module::Battery,
         Module::Notify,
         Module::Volume,
+        Module::Peripherals,
     ];
 
     fn key(self) -> &'static str {
@@ -409,6 +412,7 @@ impl Module {
             Module::Battery => "battery",
             Module::Notify => "notify",
             Module::Volume => "volume",
+            Module::Peripherals => "peripherals",
         }
     }
 
@@ -433,6 +437,7 @@ impl Module {
             Module::Battery => "Bateria",
             Module::Notify => "Notificações",
             Module::Volume => "Volume",
+            Module::Peripherals => "Bateria dos periféricos",
         }
     }
 
@@ -450,6 +455,7 @@ impl Module {
             Module::Shot => "Captura",
             Module::Event => "Agenda",
             Module::Notify => "Avisos",
+            Module::Peripherals => "Periféricos",
             m => m.label(),
         }
     }
@@ -466,7 +472,7 @@ impl Module {
             Module::Claude | Module::Codex | Module::Keyboard => (Zone::Right, 0),
             Module::Menu | Module::App | Module::Space => (Zone::Left, 0),
             Module::Event => (Zone::Center, 1),
-            Module::Tools | Module::Shot | Module::Weather | Module::Battery | Module::Volume => (Zone::Right, 0),
+            Module::Tools | Module::Shot | Module::Weather | Module::Battery | Module::Volume | Module::Peripherals => (Zone::Right, 0),
             // Na ponta direita, como no macOS.
             Module::Notify => (Zone::Right, 99),
         }
@@ -503,7 +509,7 @@ pub fn modules() -> Vec<Slot> {
             let legacy_on = match m {
                 Module::Stats => legacy,
                 // Os que precisam de algo do usuário (conta, link, local) começam desligados.
-                Module::Claude | Module::Codex | Module::Tools | Module::Shot | Module::Weather | Module::Event => false,
+                Module::Claude | Module::Codex | Module::Tools | Module::Shot | Module::Weather | Module::Event | Module::Peripherals => false,
                 _ => true,
             };
             let (zone, order, on) = parse_slot(m, get(&format!("mod.{}", m.key())).as_deref(), legacy_on);

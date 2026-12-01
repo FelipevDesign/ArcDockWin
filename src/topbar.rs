@@ -166,12 +166,15 @@ enum Kind {
     Space,
     /// Ferramenta n de `tools::bar_tools()`.
     Tool(u8),
+    /// Menu Arquivo (0) ou Editar (1) do app em foco.
+    AppCmd(u8),
     Shot,
     Weather,
     Event,
     Battery,
     Notify,
     Volume,
+    Peripherals,
 }
 
 
@@ -708,6 +711,22 @@ impl Bar {
                         name.push('…');
                     }
                     self.text_item(&mut items, Kind::App, &name, &self.bold_fmt, 1.0);
+                    if crate::extras::on("bar_app_menus") {
+                        for (i, label) in ["Arquivo", "Editar"].iter().enumerate() {
+                            let mut more = Vec::new();
+                            self.text_item(&mut more, Kind::AppCmd(i as u8), &crate::i18n::tr(label), &self.text_fmt, 1.0);
+                            if let (Some(mut it), Some(last)) = (more.pop(), items.last()) {
+                                // As posições do texto contam do início do módulo.
+                                let dx = last.r;
+                                it.l += dx;
+                                it.r += dx;
+                                for t in &mut it.text {
+                                    t.1 += dx;
+                                }
+                                items.push(it);
+                            }
+                        }
+                    }
                 }
             }
             Module::Space => {
@@ -763,6 +782,20 @@ impl Bar {
                         label = format!("{label} · {}", crate::topextra::duration_text(left));
                     }
                     if let Some(t) = self.text_layout(&label.encode_utf16().collect::<Vec<_>>(), &self.text_fmt, 400.0) {
+                        let w = Self::text_width(&t);
+                        let it = items.last_mut().unwrap();
+                        it.text.push((t, r - pad, 1.0));
+                        it.r = r + w;
+                    }
+                }
+            }
+            // O aparelho com menos carga: glifo dele e a porcentagem (os outros no clique).
+            Module::Peripherals => {
+                let list = crate::peripherals::devices();
+                if let Some(d) = list.iter().min_by_key(|d| d.percent.unwrap_or(100)) {
+                    let r = self.glyph_item(&mut items, 0.0, Kind::Peripherals, &[(d.glyph, 0.95)]);
+                    let label = format!("{}%", d.percent.unwrap_or(0));
+                    if let Some(t) = self.text_layout(&label.encode_utf16().collect::<Vec<_>>(), &self.text_fmt, 200.0) {
                         let w = Self::text_width(&t);
                         let it = items.last_mut().unwrap();
                         it.text.push((t, r - pad, 1.0));
@@ -1238,12 +1271,15 @@ fn panel_for(kind: Kind) -> Option<(&'static str, fn() -> Box<dyn PanelContent>)
         Kind::Usage(Provider::Codex) => ("codex", || Box::new(crate::usage::UsagePanel::new(Provider::Codex))),
         Kind::Menu => ("sysmenu", || Box::new(crate::topextra::SysMenu::new())),
         Kind::App => ("appmenu", || Box::new(crate::topextra::AppMenu::new())),
+        Kind::AppCmd(0) => ("menu_arquivo", || Box::new(crate::topextra::EditMenu::new(0))),
+        Kind::AppCmd(_) => ("menu_editar", || Box::new(crate::topextra::EditMenu::new(1))),
         Kind::Space => ("desktops", || Box::new(crate::topextra::DesktopPanel)),
         Kind::Shot => ("shot", || Box::new(crate::topextra::ShotPanel)),
         Kind::Weather => ("weather", || Box::new(crate::topextra::WeatherPanel::new())),
         Kind::Event => ("agenda", || Box::new(crate::topextra::AgendaPanel::new())),
         Kind::Battery => ("battery", || Box::new(crate::topextra::BatteryPanel)),
         Kind::Volume => ("volume", || Box::new(crate::volume::VolumePanel::new())),
+        Kind::Peripherals => ("perifericos", || Box::new(crate::peripherals::PeripheralsPanel)),
         Kind::Tray(_) | Kind::Desktop | Kind::Keyboard | Kind::Tool(_) | Kind::Notify => return None,
     })
 }
@@ -1382,6 +1418,14 @@ fn slow_tick() {
     }
     if config::module_on(Module::Event) && n % 30 == 0 {
         crate::topextra::refresh_events();
+    }
+    // Periféricos: a cada 2 min (e na hora ao ligar o módulo); desligado, nada roda.
+    if config::module_on(Module::Peripherals) {
+        if n % 4 == 0 {
+            crate::peripherals::refresh(MAIN.get());
+        }
+    } else if n == 0 {
+        crate::peripherals::clear();
     }
 }
 
@@ -1645,6 +1689,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     Some((Kind::Desktop, _)) => crate::apps::show_desktop(),
                     Some((Kind::Notify, _)) => crate::topextra::open_notifications(),
                     Some((Kind::Tool(_), Some(rect))) => crate::tools::bar_open(rect),
+                    // Menu de verdade do app, se ele tem; senão o nosso, com os atalhos.
+                    Some((Kind::AppCmd(n), Some(rect))) => {
+                        if !crate::topextra::app_native_menu(n)
+                            && let Some((key, make)) = panel_for(Kind::AppCmd(n))
+                        {
+                            panel::toggle(key, rect, make);
+                        }
+                    }
                     Some((Kind::Keyboard, _)) => {
                         // Fora do borrow da barra: o menu roda um laço de mensagens.
                         if let Some(anchor) = with_bar(hwnd, |b| b.anchor(Kind::Keyboard)) {
@@ -1762,6 +1814,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 if config::module_on(Module::Volume) {
                     relayout_all();
                 }
+                panel::notify(msg, wp.0);
+                LRESULT(0)
+            }
+            crate::peripherals::WM_PERIPHERALS => {
+                relayout_all();
                 panel::notify(msg, wp.0);
                 LRESULT(0)
             }

@@ -21,6 +21,8 @@ const NEXT: u32 = 2;
 const PICK: u32 = 3;
 const DONE: u32 = 4;
 const CITY: u32 = 100;
+const AG_LINK: u32 = 5;
+const AG_REFRESH: u32 = 6;
 
 /// Dia da semana (0 = domingo), algoritmo de Sakamoto.
 fn weekday(y: i32, m: u32, d: u32) -> usize {
@@ -44,12 +46,17 @@ pub struct Calendar {
     month: u32,
     /// Escolhendo as cidades dos relógios mundiais.
     picking: bool,
+    /// Agenda (link iCal) embutida embaixo do mês.
+    agenda: crate::topextra::AgendaPanel,
 }
 
 impl Calendar {
     pub fn new() -> Self {
         let t = unsafe { GetLocalTime() };
-        Self { year: t.wYear as i32, month: t.wMonth as u32, picking: false }
+        let mut agenda = crate::topextra::AgendaPanel::new();
+        // Sem link: mostra só o convite para conectar (o campo abre no clique).
+        agenda.editing = false;
+        Self { year: t.wYear as i32, month: t.wMonth as u32, picking: false, agenda }
     }
 }
 
@@ -70,7 +77,24 @@ impl PanelContent for Calendar {
             }
             return out;
         }
+        if self.agenda.editing {
+            return self.agenda.edit_widgets();
+        }
         let mut out = self.month_view();
+        // Agenda: próximos compromissos ou o convite para conectar.
+        out.push(Widget::Separator);
+        if crate::topextra::has_ical() {
+            out.push(Widget::Heading { text: crate::i18n::tr("Agenda"), buttons: vec![(glyph::REFRESH, AG_REFRESH), (0xE71B, AG_LINK)] });
+            out.extend(self.agenda.list_widgets(5));
+        } else {
+            out.push(Widget::Row {
+                id: AG_LINK,
+                glyph: Some(0xE787),
+                text: crate::i18n::tr("Conectar agenda (iCal)"),
+                sub: Some(crate::i18n::tr("Google Agenda, Outlook ou iCloud")),
+                selected: false,
+            });
+        }
         if crate::extras::on("bar_world") {
             out.push(Widget::Separator);
             out.push(Widget::Heading { text: crate::i18n::tr("Relógios mundiais"), buttons: vec![(0xE710, PICK)] });
@@ -93,12 +117,26 @@ impl PanelContent for Calendar {
                 self.picking = false;
                 true
             }
+            Event::Click(AG_LINK) => {
+                self.agenda.editing = true;
+                true
+            }
+            Event::Click(AG_REFRESH) => {
+                crate::topextra::refresh_events();
+                false
+            }
+            Event::Click(id) | Event::Submit(id, _) | Event::Text(id, _) if crate::topextra::is_agenda_id(id) => self.agenda.event(ev),
             Event::Click(id) if self.picking && id >= CITY => {
                 crate::topextra::toggle_city((id - CITY) as usize);
                 true
             }
             ev => self.month_event(ev),
         }
+    }
+
+    /// Agenda lida de novo (link novo ou atualização): refaz a lista.
+    fn notify(&mut self, msg: u32, wp: usize) -> bool {
+        msg == crate::topextra::WM_EXTRA && wp == 2
     }
 }
 
