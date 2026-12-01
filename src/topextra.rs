@@ -844,7 +844,7 @@ impl PanelContent for ShotPanel {
             std::thread::sleep(Duration::from_millis(250));
             match id {
                 SHOT_AREA => keys(&[VK_LWIN, VK_SHIFT, VK_S]),
-                SHOT_FULL => keys(&[VK_LWIN, VIRTUAL_KEY(0x2C)]),
+                SHOT_FULL => full_screen(),
                 SHOT_VIDEO => keys(&[VK_LWIN, VK_SHIFT, VIRTUAL_KEY(0x52)]),
                 _ => open("ms-screensketch:"),
             }
@@ -854,10 +854,55 @@ impl PanelContent for ShotPanel {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Tela inteira: Win+PrtScn salva sozinho, sem nenhum sinal; aqui o resultado aparece num aviso.
+
+fn screenshots_dir() -> Option<std::path::PathBuf> {
+    use windows::Win32::UI::Shell::{FOLDERID_Screenshots, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+    unsafe {
+        let p = SHGetKnownFolderPath(&FOLDERID_Screenshots, KF_FLAG_DEFAULT, None).ok()?;
+        let s = p.to_string().ok();
+        windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as _));
+        s.map(std::path::PathBuf::from)
+    }
+}
+
+fn newest_file(dir: &std::path::Path) -> Option<(std::time::SystemTime, std::path::PathBuf)> {
+    std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .max_by_key(|(t, _)| *t)
+}
+
+fn full_screen() {
+    let dir = screenshots_dir();
+    let before = dir.as_deref().and_then(newest_file).map(|(t, _)| t);
+    keys(&[VK_LWIN, VIRTUAL_KEY(0x2C)]);
+    let Some(dir) = dir else { return };
+    for _ in 0..16 {
+        std::thread::sleep(Duration::from_millis(250));
+        if let Some((t, path)) = newest_file(&dir)
+            && Some(t) != before
+        {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            if let Ok(mut r) = OCR_RESULT.lock() {
+                *r = Some((tr("Captura salva"), Ok(name)));
+            }
+            post_bar(4);
+            return;
+        }
+    }
+    if let Ok(mut r) = OCR_RESULT.lock() {
+        *r = Some((tr("Captura de tela"), Err(tr("O Windows não salvou a captura"))));
+    }
+    post_bar(4);
+}
+
+// ---------------------------------------------------------------------------------------------
 // Copiar texto da tela: recorte do Windows (Win+Shift+S) + leitura de texto do próprio
 // Windows (OCR, sem internet). O texto vai para a área de transferência.
 
-static OCR_RESULT: Mutex<Option<Result<String, String>>> = Mutex::new(None);
+static OCR_RESULT: Mutex<Option<(String, Result<String, String>)>> = Mutex::new(None);
 
 pub fn copy_text_from_screen() {
     use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
@@ -882,7 +927,7 @@ pub fn copy_text_from_screen() {
                 }
                 let result = result.and_then(|t| if t.is_empty() { Err(tr("Nenhum texto encontrado no recorte")) } else { Ok(t) });
                 if let Ok(mut r) = OCR_RESULT.lock() {
-                    *r = Some(result);
+                    *r = Some((tr("Texto copiado"), result));
                 }
                 post_bar(4);
                 return;
@@ -892,7 +937,7 @@ pub fn copy_text_from_screen() {
 }
 
 /// Resultado da última leitura (para o aviso embaixo da barra).
-pub fn take_ocr_result() -> Option<Result<String, String>> {
+pub fn take_ocr_result() -> Option<(String, Result<String, String>)> {
     OCR_RESULT.lock().ok()?.take()
 }
 
@@ -1001,6 +1046,7 @@ fn ocr(w: u32, h: u32, px: Vec<u8>) -> Option<String> {
 
 /// Aviso do resultado, embaixo da barra.
 pub struct OcrNotice {
+    pub title: String,
     pub result: Result<String, String>,
 }
 
@@ -1015,7 +1061,7 @@ impl PanelContent for OcrNotice {
                 if t.chars().count() > 220 {
                     preview.push('…');
                 }
-                vec![Widget::Heading { text: tr("Texto copiado"), buttons: Vec::new() }, Widget::Text(preview)]
+                vec![Widget::Heading { text: self.title.clone(), buttons: Vec::new() }, Widget::Text(preview)]
             }
             Err(e) => vec![Widget::Text(e.clone())],
         }

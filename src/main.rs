@@ -2034,7 +2034,10 @@ fn main() -> windows::core::Result<()> {
     lifelog::line("iniciando");
     let r = run();
     match &r {
-        Ok(()) => lifelog::line("saiu"),
+        Ok(()) => {
+            brightness::restore_all();
+            lifelog::line("saiu")
+        }
         Err(e) => lifelog::line(&format!("saiu com erro: {e}")),
     }
     r

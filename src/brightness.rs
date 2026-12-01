@@ -4,6 +4,7 @@
 //! topbar com `control::WM_UPDATE` e a escrita aplica só o valor mais recente enquanto o
 //! usuário arrasta.
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, AtomicU32, Ordering};
 
 use windows::Win32::Devices::Display::{
@@ -12,7 +13,9 @@ use windows::Win32::Devices::Display::{
     SetVCPFeature,
 };
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, POINT, WPARAM};
-use windows::Win32::Graphics::Gdi::{HMONITOR, MONITOR_DEFAULTTONEAREST, MonitorFromPoint};
+use windows::Win32::Graphics::Gdi::{CreateDCW, DeleteDC, GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFOEXW, MonitorFromPoint};
+use windows::Win32::UI::ColorSystem::SetDeviceGammaRamp;
+use windows::core::PCWSTR;
 use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, PostMessageW};
 
 /// Brilho atual em %; -1 = não lido ou sem suporte (o slider some).
@@ -29,6 +32,49 @@ static MONITOR: AtomicIsize = AtomicIsize::new(0);
 static WAY: AtomicU32 = AtomicU32::new(0);
 
 const VCP_BRIGHTNESS: u8 = 0x10;
+
+/// Monitores que aceitam o comando DDC/CI mas não mudam o brilho (o valor lido não acompanha):
+/// (HMONITOR, nível de escurecimento em %). Neles o brilho vira escurecimento por software
+/// (curva de gama), que funciona em qualquer tela.
+static SOFT: Mutex<Vec<(isize, i32)>> = Mutex::new(Vec::new());
+
+fn soft_level(mon: isize) -> Option<i32> {
+    SOFT.lock().ok()?.iter().find(|(m, _)| *m == mon).map(|(_, l)| *l)
+}
+
+/// Aplica o escurecimento (30..100 %) na tela `mon`; 100 devolve a curva normal.
+fn gamma(mon: isize, pct: i32) {
+    unsafe {
+        let mut info = MONITORINFOEXW::default();
+        info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+        if !GetMonitorInfoW(HMONITOR(mon as _), &mut info as *mut _ as *mut _).as_bool() {
+            return;
+        }
+        let dc = CreateDCW(windows::core::w!("DISPLAY"), PCWSTR(info.szDevice.as_ptr()), PCWSTR::null(), None);
+        if dc.is_invalid() {
+            return;
+        }
+        let f = (pct.clamp(30, 100) as f32) / 100.0;
+        let mut ramp = [[0u16; 256]; 3];
+        for ch in ramp.iter_mut() {
+            for (i, v) in ch.iter_mut().enumerate() {
+                *v = ((i as f32 * 257.0) * f).round().min(65535.0) as u16;
+            }
+        }
+        let _ = SetDeviceGammaRamp(dc, ramp.as_ptr() as *const _);
+        let _ = DeleteDC(dc);
+    }
+}
+
+/// Ao sair: devolve a curva normal das telas que o dock escureceu.
+pub fn restore_all() {
+    let list = SOFT.lock().map(|l| l.clone()).unwrap_or_default();
+    for (m, l) in list {
+        if l < 100 {
+            gamma(m, 100);
+        }
+    }
+}
 
 /// Brilho da tela do notebook pelo WMI: lê (`set` = None) ou muda (0..100).
 fn wmi(set: Option<u8>) -> Option<u32> {
@@ -127,6 +173,10 @@ fn with_monitor<R>(f: impl FnOnce(HANDLE) -> R) -> Option<R> {
     }
 }
 
+fn mon_now() -> isize {
+    MONITOR.load(Ordering::Acquire)
+}
+
 /// Relê o brilho em segundo plano e avisa a topbar.
 /// O monitor é o que está sob o mouse: a Central acabou de ser aberta pela barra dele.
 pub fn refresh() {
@@ -141,6 +191,14 @@ pub fn refresh() {
     }
     let hwnd = crate::topbar::hwnd().0 as isize;
     std::thread::spawn(move || {
+        if let Some(l) = soft_level(mon_now()) {
+            WAY.store(3, Ordering::Release);
+            LEVEL.store(l, Ordering::Release);
+            unsafe {
+                let _ = PostMessageW(Some(HWND(hwnd as _)), crate::control::WM_UPDATE, WPARAM(0), LPARAM(0));
+            }
+            return;
+        }
         // DDC/CI pelo código 0x10; sem ele, a leitura de alto nível; sem as duas, o WMI
         // (tela do notebook).
         let ddc = with_monitor(|h| {
@@ -196,17 +254,54 @@ pub fn set(v: f32) {
                 }
                 continue;
             }
-            if WAY.load(Ordering::Acquire) == 2 {
-                let _ = wmi(Some(t as u8));
-                continue;
+            let mon = mon_now();
+            match WAY.load(Ordering::Acquire) {
+                2 => {
+                    let _ = wmi(Some(t as u8));
+                    continue;
+                }
+                3 => {
+                    gamma(mon, t);
+                    if let Ok(mut l) = SOFT.lock()
+                        && let Some(e) = l.iter_mut().find(|(m, _)| *m == mon)
+                    {
+                        e.1 = t;
+                    }
+                    continue;
+                }
+                _ => {}
             }
             let (min, max) = (MIN.load(Ordering::Acquire), MAX.load(Ordering::Acquire));
             let value = min + (max - min) * t as u32 / 100;
-            with_monitor(|h| unsafe {
+            // Aplica e confere: se o monitor aceita o comando mas o valor lido não muda, o
+            // DDC/CI dele não serve para brilho e passa para o escurecimento por software.
+            let worked = with_monitor(|h| unsafe {
                 if SetVCPFeature(h, VCP_BRIGHTNESS, value) == 0 {
                     SetMonitorBrightness(h, value);
                 }
-            });
+                if TARGET.load(Ordering::Acquire) >= 0 {
+                    return true; // já veio outro valor: confere só no último
+                }
+                std::thread::sleep(std::time::Duration::from_millis(350));
+                let (mut cur, mut mx) = (0u32, 0u32);
+                if GetVCPFeatureAndVCPFeatureReply(h, VCP_BRIGHTNESS, None, &mut cur, Some(&mut mx)) == 0 {
+                    return true;
+                }
+                (cur as i64 - value as i64).abs() * 100 <= 8 * (max - min).max(1) as i64
+            })
+            .unwrap_or(true);
+            if !worked {
+                if let Ok(mut l) = SOFT.lock() {
+                    l.push((mon, 100));
+                }
+                WAY.store(3, Ordering::Release);
+                if let Ok(mut l) = SOFT.lock()
+                    && let Some(e) = l.iter_mut().find(|(m, _)| *m == mon)
+                {
+                    e.1 = t;
+                }
+                gamma(mon, t);
+            }
         }
     });
 }

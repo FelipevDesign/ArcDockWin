@@ -1766,14 +1766,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             crate::topextra::WM_EXTRA => {
                 // Texto lido da tela: aviso embaixo da captura (ou do menu, sem ela).
                 if wp.0 == 4
-                    && let Some(result) = crate::topextra::take_ocr_result()
+                    && let Some((title, result)) = crate::topextra::take_ocr_result()
                 {
                     let rect = item_screen_rect(Module::Shot)
                         .or_else(|| item_screen_rect(Module::Tools))
                         .or_else(|| item_screen_rect(Module::Menu));
                     if let Some(rect) = rect {
                         panel::close();
-                        panel::toggle("ocr", rect, move || Box::new(crate::topextra::OcrNotice { result: result.clone() }));
+                        panel::toggle("ocr", rect, move || Box::new(crate::topextra::OcrNotice { title: title.clone(), result: result.clone() }));
                     }
                 }
                 for_bars(|b| {

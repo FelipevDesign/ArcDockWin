@@ -586,9 +586,16 @@ impl PanelContent for TimerPanel {
             if phase == Phase::Focus && !task.is_empty() {
                 label = format!("{label} · {task}");
             }
-            out.push(Widget::Label(label));
-            out.push(Widget::Title(format!("{:02}:{:02}", left.as_secs() / 60, left.as_secs() % 60)));
-            out.push(Widget::Text(format!("{} {}", dots(round), if paused { tr("· pausado") } else { String::new() })));
+            let (_, _, frac, _) = pomo_status().unwrap_or((phase, left, 0.0, paused));
+            let detail = format!("{}{}", dots(round), if paused { format!("  {}", tr("· pausado")) } else { String::new() });
+            out.push(Widget::Meter {
+                glyph: if phase == Phase::Focus { 0xE916 } else { 0xE7F8 },
+                label,
+                value: format!("{:02}:{:02}", left.as_secs() / 60, left.as_secs() % 60),
+                detail: Some(detail),
+                frac: Some(frac),
+                level: if phase == Phase::Focus { 0 } else { 1 },
+            });
             out.push(row(P_PAUSE, if paused { 0xE768 } else { 0xE769 }, tr(if paused { "Continuar" } else { "Pausar" })));
             out.push(row(P_PLUS, 0xE710, tr("Mais 5 minutos")));
             out.push(row(P_SKIP, 0xE893, tr("Pular para a próxima fase")));
@@ -603,7 +610,12 @@ impl PanelContent for TimerPanel {
             out.push(Widget::Button { id: P_NEXT, text: format!("{} {} ({} min)", tr("Começar"), next.name().to_lowercase(), next.minutes()), primary: true });
             out.push(Widget::Button { id: P_STOP, text: tr("Parar por agora"), primary: false });
         } else {
-            out.push(Widget::Label(tr("Pomodoro")));
+            out.push(Widget::Banner {
+                glyph: 0xE916,
+                image: None,
+                text: tr("Pomodoro"),
+                sub: format!("{rounds} {}", tr("focos até a pausa longa")),
+            });
             out.push(Widget::Field { id: P_TASK, placeholder: tr("No que você vai focar? (opcional)"), password: false });
             out.push(Widget::Button {
                 id: P_FOCUS,

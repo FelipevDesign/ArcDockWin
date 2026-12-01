@@ -77,11 +77,11 @@ impl ToolsPanel {
 
 impl PanelContent for ToolsPanel {
     fn width(&self) -> f32 {
-        330.0
+        390.0
     }
     fn build(&mut self) -> Vec<Widget> {
         let list = tabs();
-        let cols = list.len().min(3);
+        let cols = list.len().min(6);
         let cells = list
             .iter()
             .enumerate()
