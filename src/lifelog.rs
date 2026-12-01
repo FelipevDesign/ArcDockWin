@@ -1,8 +1,7 @@
-//! Diário curto de início, saída e travamentos (`vida.log` na pasta do dock), sempre ligado
+//! Diário curto de início, saída e travamentos (no `arcdockwin.log`), sempre ligado
 //! e com no máximo ~200 linhas: quando o dock não abre com o Windows ou cai, dá para saber
 //! por quê.
 
-use std::io::Write;
 
 use windows::Win32::Foundation::HMODULE;
 
@@ -17,37 +16,11 @@ use windows::Win32::System::LibraryLoader::{
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::core::PCWSTR;
 
-fn path() -> std::path::PathBuf {
-    crate::apps::config_path().with_file_name("vida.log")
-}
-
-/// Uma linha com data e hora local e há quanto tempo o Windows ligou.
+/// Uma linha no diário do dock (`arcdockwin.log`, o mesmo do original), com há quanto tempo
+/// o Windows ligou (ajuda a ver se o dock subiu junto com o PC).
 pub fn line(msg: &str) {
-    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
-    let up = unsafe { GetTickCount64() } / 1000;
-    let text = format!(
-        "{:04}-{:02}-{:02} {:02}:{:02}:{:02} [pid {} · Windows ligado há {} min] {msg}\n",
-        t.wYear,
-        t.wMonth,
-        t.wDay,
-        t.wHour,
-        t.wMinute,
-        t.wSecond,
-        std::process::id(),
-        up / 60
-    );
-    let p = path();
-    // Guarda só o fim do arquivo.
-    if std::fs::metadata(&p).is_ok_and(|m| m.len() > 24_000)
-        && let Ok(old) = std::fs::read_to_string(&p)
-    {
-        let keep: Vec<&str> = old.lines().rev().take(120).collect();
-        let tail: String = keep.into_iter().rev().map(|l| format!("{l}\n")).collect();
-        let _ = std::fs::write(&p, tail);
-    }
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) {
-        let _ = f.write_all(text.as_bytes());
-    }
+    let up = unsafe { GetTickCount64() } / 1000 / 60;
+    crate::log::line(&format!("{msg} (Windows ligado há {up} min)"));
 }
 
 /// Módulo e deslocamento de um endereço ("ntdll.dll+0x75427").

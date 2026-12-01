@@ -1148,7 +1148,7 @@ impl PanelContent for BatteryPanel {
             };
             let sb = crate::status::Battery { percent: b.percent, charging: b.charging };
             out.push(Widget::Meter {
-                glyph: crate::control::battery_glyph(&sb),
+                glyph: crate::status::battery_glyph(&sb),
                 label: tr("Bateria"),
                 value: format!("{}%", b.percent),
                 detail: Some(detail),

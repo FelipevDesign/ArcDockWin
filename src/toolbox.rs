@@ -153,7 +153,7 @@ impl PanelContent for Notes {
                 .enumerate()
                 .rev()
                 .take(10)
-                .map(|(i, t)| Item { id: N_ROW + i as u32, icon: None, glyph: 0xE70B, text: t.chars().take(80).collect(), hint: String::new() })
+                .map(|(i, t)| Item { id: N_ROW + i as u32, icon: None, glyph: 0xE70B, text: t.chars().take(80).collect(), hint: String::new() , button: None})
                 .collect::<Vec<_>>();
             let rows = items.len();
             out.push(Widget::List { items, rows, selected: None, scroll: None, big: false });

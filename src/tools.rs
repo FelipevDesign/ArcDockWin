@@ -747,7 +747,7 @@ impl PanelContent for ShelfPanel {
                     icon: self.icons.get(i).cloned().flatten(),
                     glyph: 0,
                     text: p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
-                    hint: String::new(),
+                    hint: String::new(), button: None,
                 })
                 .collect();
             out.push(Widget::List { items, rows: list.len().min(8), selected: None, scroll: None, big: false });
@@ -839,6 +839,7 @@ impl PanelContent for ClipPanel {
                     glyph: if *pinned { 0xE718 } else { 0xE8C8 },
                     text: t.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect(),
                     hint: String::new(),
+                    button: None,
                 })
                 .collect();
             out.push(Widget::List { items, rows: list.len().min(12), selected: None, scroll: None, big: false });
@@ -962,7 +963,7 @@ impl PanelContent for Palette {
                     icon: swatch(*c, px),
                     glyph: 0,
                     text: crate::picker::format(*c),
-                    hint: crate::picker::format_other(*c),
+                    hint: crate::picker::format_other(*c), button: None,
                 })
                 .collect();
             out.push(Widget::List { items, rows: colors.len(), selected: None, scroll: None, big: false });
@@ -1136,7 +1137,7 @@ impl PanelContent for GroupPanel {
                 icon: self.icons[i].clone(),
                 glyph: 0,
                 text: apps::display_name(apps::line_source(m)),
-                hint: String::new(),
+                hint: String::new(), button: None,
             })
             .collect();
         let mut out = vec![Widget::Label(self.name.clone())];
