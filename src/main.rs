@@ -4,6 +4,7 @@ mod animcfg;
 mod apps;
 mod attention;
 mod clipboard;
+mod extras;
 mod colordb;
 mod config;
 mod control;

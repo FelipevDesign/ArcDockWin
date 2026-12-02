@@ -82,7 +82,11 @@ impl Theme {
             (true, true) => [255, 255, 255, (alpha as f32 * 0.6) as u8],
             (true, false) => [30, 30, 34, (alpha as f32 * 0.55) as u8],
         };
-        Self { tint, border, dot, divider, sheen, accent: accent.unwrap_or(dot), light, liquid }
+        // Opacidade dos indicadores de app aberto (opção "Opacidade dos indicadores").
+        let k = crate::extras::num("fx_dot_level") / 100.0;
+        let fade = |c: [u8; 4]| [c[0], c[1], c[2], (c[3] as f32 * k).round() as u8];
+        let accent = accent.unwrap_or(dot);
+        Self { tint, border, dot: fade(dot), divider, sheen, accent: fade(accent), light, liquid }
     }
 }
 

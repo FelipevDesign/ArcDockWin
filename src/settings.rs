@@ -80,6 +80,8 @@ enum Opt {
     Autostart,
     WinKey,
     AutoUpdate,
+    /// Opção extra (índice em `extras::EXTRAS`).
+    Ext(usize),
 }
 
 /// O que uma área clicável faz.
@@ -99,6 +101,8 @@ enum Act {
     ModOn(Module),
     ModZone(Module, BarZone),
     ModMove(Module, i32),
+    /// Escolha de uma opção extra: índice e opção.
+    Choice(usize, usize),
 }
 
 enum Row {
@@ -117,6 +121,8 @@ enum Row {
     Update(String, String, bool),
     /// Módulo da barra; pode subir / descer dentro da zona.
     Module(Slot, bool, bool),
+    /// Opção extra (índice em `extras::EXTRAS`).
+    Ext(usize),
 }
 
 enum Block {
@@ -184,12 +190,16 @@ fn value(o: Opt) -> f32 {
     }
     match o {
         Opt::MagnifySize => (config::magnify_scale() - 1.1) / 0.9,
+        Opt::Ext(i) => crate::extras::fraction(i),
         _ => 0.0,
     }
 }
 
 /// Passo do teclado em cada controle deslizante (1 px ou 1%; 0,05×).
 fn step(o: Opt) -> f32 {
+    if let Opt::Ext(i) = o {
+        return crate::extras::step(i);
+    }
     match px_slider(o) {
         Some((min, max, ..)) => 1.0 / (max - min),
         None => 0.05 / 0.9,
@@ -200,6 +210,7 @@ fn step(o: Opt) -> f32 {
 fn slider_label(o: Opt) -> String {
     match o {
         Opt::Opacity => format!("{}%", config::dock_opacity()),
+        Opt::Ext(i) => crate::extras::label(i),
         _ => px_slider(o).map(|(_, _, get, _)| format!("{} px", get())).unwrap_or_default(),
     }
 }
@@ -224,6 +235,11 @@ fn slide(o: Opt, v: f32, reload: bool) {
                 config::set_magnify_scale(x);
             }
             changed
+        }
+        Opt::Ext(i) => {
+            // As extras se aplicam sozinhas (extras::changed).
+            crate::extras::slide(i, v);
+            false
         }
         _ => false,
     };
@@ -299,6 +315,7 @@ fn toggle(o: Opt) {
                 crate::update::check_now();
             }
         }
+        Opt::Ext(i) => crate::extras::toggle(i),
         Opt::IconSize | Opt::MagnifySize | Opt::Radius | Opt::Opacity | Opt::Padding | Opt::Gap | Opt::Margin => {}
     }
 }
@@ -310,6 +327,7 @@ fn run(act: Act) {
             with_win(|w| w.page = i);
         }
         Act::Toggle(o) => toggle(o),
+        Act::Choice(i, c) => crate::extras::set_choice(i, c),
         Act::Effect(e) => {
             animcfg::set_effect(e);
             crate::minimize::config_changed();
@@ -367,6 +385,14 @@ pub fn refresh() {
     with_win(|w| w.redraw());
 }
 
+/// Cartões de opções extras (`extras.rs`), pelas chaves.
+fn ext_cards(cards: &[&[&str]]) -> Vec<Block> {
+    cards
+        .iter()
+        .map(|card| Block::Card(card.iter().filter_map(|k| crate::extras::index(k)).map(Row::Ext).collect()))
+        .collect()
+}
+
 /// Conteúdo da seção `page`.
 fn blocks(page: usize) -> Vec<Block> {
     match page {
@@ -391,7 +417,7 @@ fn blocks(page: usize) -> Vec<Block> {
         }
         LOOK_PAGE => {
             let slider = |o: Opt, t: &'static str| Row::Slider(o, t, value(o), slider_label(o), true);
-            vec![
+            let mut out = vec![
                 Block::Card(vec![
                     slider(Opt::Radius, "Arredondamento dos cantos"),
                     slider(Opt::Opacity, "Opacidade do fundo"),
@@ -411,7 +437,9 @@ fn blocks(page: usize) -> Vec<Block> {
                     "Dock sempre à vista; janelas maximizadas param acima dele",
                     config::taskbar_mode(),
                 )]),
-            ]
+            ];
+            out.extend(ext_cards(&[&["fx_dot_level"]]));
+            out
         }
         2 => {
             let on = animcfg::enabled();
@@ -638,6 +666,62 @@ impl Win {
                         }
                         let ink = if slot.on { pal.ink } else { pal.dim };
                         text(&tr(m.label()), Font::Body, [lx, ry, x0 - lx - 8.0 * s, rh], lead, ink);
+                    }
+                    Row::Ext(i) => {
+                        use crate::extras::{EXTRAS, Kind};
+                        let (i, e) = (*i, &EXTRAS[*i]);
+                        let on = crate::extras::enabled(i);
+                        let ink = if on { pal.ink } else { pal.dim };
+                        match e.kind {
+                            Kind::Toggle => {
+                                let sx = panel::switch(&mut pm, tf, &pal, rx, cy, s, crate::extras::on(e.key));
+                                zones.push(Zone { r: whole, radius: 8.0 * s, act: Act::Toggle(Opt::Ext(i)) });
+                                let w = sx - lx - 8.0 * s;
+                                if e.sub.is_empty() {
+                                    text(&tr(e.label), Font::Body, [lx, ry, w, rh], lead, ink);
+                                } else {
+                                    text(&tr(e.label), Font::Body, [lx, cy - 18.0 * s, w, 19.0 * s], lead, ink);
+                                    text(&tr(e.sub), Font::Small, [lx, cy + 1.0 * s, w, 17.0 * s], lead, pal.dim);
+                                }
+                            }
+                            Kind::Slider { .. } => {
+                                let vw = 64.0 * s;
+                                let (tl, tr_) = (rx - vw - 16.0 * s - 220.0 * s, rx - vw - 16.0 * s);
+                                let color = if on { pal.accent } else { pal.strong };
+                                panel::slider(&mut pm, tf, &pal, tl, tr_, cy, s, crate::extras::fraction(i).clamp(0.0, 1.0), color);
+                                if on {
+                                    let r = [tl - 10.0 * s, ry, tr_ - tl + 20.0 * s, rh];
+                                    zones.push(Zone { r, radius: 0.0, act: Act::Slider(Opt::Ext(i), tl, tr_) });
+                                }
+                                text(&tr(e.label), Font::Body, [lx + 14.0 * s, ry, tl - lx - 30.0 * s, rh], lead, ink);
+                                text(&crate::extras::label(i), Font::Body, [rx - vw, ry, vw, rh], trail, ink);
+                            }
+                            Kind::Choice(opts) => {
+                                // Cada opção na largura do próprio texto (cabe o rótulo ao lado).
+                                let widths: Vec<f32> = opts.iter().map(|o| (tr(o).chars().count() as f32 * 7.2 + 26.0).max(64.0) * s).collect();
+                                let sh = 28.0 * s;
+                                let total: f32 = widths.iter().sum();
+                                let x0 = rx - total;
+                                fill(&mut pm, [x0, cy - sh / 2.0, total, sh], 8.0 * s, pal.control);
+                                let cur = crate::extras::choice(e.key);
+                                let mut xk = x0;
+                                for (k, o) in opts.iter().enumerate() {
+                                    let sw = widths[k];
+                                    let r = [xk, cy - sh / 2.0, sw, sh];
+                                    xk += sw;
+                                    if k == cur {
+                                        let c = if on { pal.accent } else { pal.strong };
+                                        fill(&mut pm, [r[0] + 3.0 * s, r[1] + 3.0 * s, sw - 6.0 * s, sh - 6.0 * s], 6.0 * s, c);
+                                    } else if on {
+                                        zones.push(Zone { r, radius: 8.0 * s, act: Act::Choice(i, k) });
+                                    }
+                                    let c = if k == cur && on { pal.on_accent() } else { ink };
+                                    text(&tr(o), Font::Body, r, center, c);
+                                }
+                                let x = if e.needs.is_empty() { lx } else { lx + 14.0 * s };
+                                text(&tr(e.label), Font::Body, [x, ry, x0 - x - 8.0 * s, rh], lead, ink);
+                            }
+                        }
                     }
                     Row::Button(t, b, act) => {
                         zones.push(Zone { r: whole, radius: 8.0 * s, act: *act });
