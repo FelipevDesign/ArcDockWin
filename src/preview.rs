@@ -281,7 +281,7 @@ fn tick() {
                 .unwrap_or_default();
                 let anchor = with(|s| s.anchor).unwrap_or_default();
                 let key = with(|s| s.key.clone()).unwrap_or_default();
-                if wins.len() >= 2 {
+                if wins.len() >= min_windows() {
                     show(&Target { key, windows: wins, anchor });
                 } else {
                     hide();
@@ -289,6 +289,15 @@ fn tick() {
             }
         }
     }
+}
+
+/// Quantas janelas o app precisa ter para a prévia abrir (1 com "Prévia com uma janela só").
+pub fn min_windows() -> usize {
+    if crate::extras::on("preview_single") { 1 } else { 2 }
+}
+
+fn closable() -> bool {
+    crate::extras::on("preview_close")
 }
 
 fn unregister_thumbs() {
@@ -318,7 +327,7 @@ fn hide() {
 
 fn show(t: &Target) {
     let wins: Vec<HWND> = t.windows.iter().copied().filter(|&w| unsafe { IsWindow(Some(w)) }.as_bool()).collect();
-    if wins.len() < 2 {
+    if wins.len() < min_windows() {
         return;
     }
     let Some(hwnd) = with(|s| s.hwnd) else { return };
@@ -523,7 +532,7 @@ unsafe fn paint(hwnd: HWND) {
                 DrawTextW(mem, &mut title, &mut tr, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
 
                 // X de fechar: só no bloco sob o mouse; vermelho quando o mouse está nele.
-                if s.hot == Some(i) {
+                if s.hot == Some(i) && closable() {
                     let over = s.hot_close;
                     if over {
                         round(rgb(232, 17, 35), &close, px(CLOSE_SZ) / 2);
@@ -581,7 +590,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 let (x, y) = lp_xy(lp);
                 let hot = tile_at(x, y);
                 let changed = with(|s| {
-                    let hot_close = hot.and_then(|i| s.tiles.get(i)).is_some_and(|t| in_rect(&close_rect(&t.rect, s.scale), x, y));
+                    let hot_close = closable() && hot.and_then(|i| s.tiles.get(i)).is_some_and(|t| in_rect(&close_rect(&t.rect, s.scale), x, y));
                     let changed = s.hot != hot || s.hot_close != hot_close;
                     s.hot = hot;
                     s.hot_close = hot_close;
@@ -618,7 +627,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             WM_LBUTTONUP => {
                 let (x, y) = lp_xy(lp);
                 if let Some(i) = tile_at(x, y) {
-                    let hit = with(|s| s.tiles.get(i).map(|t| (t.win, in_rect(&close_rect(&t.rect, s.scale), x, y)))).flatten();
+                    let hit = with(|s| s.tiles.get(i).map(|t| (t.win, closable() && in_rect(&close_rect(&t.rect, s.scale), x, y)))).flatten();
                     if let Some((win, true)) = hit {
                         // Fecha a janela e deixa a prévia aberta: o timer refaz a lista quando ela sumir
                         // (ou esconde a prévia se sobrar uma só). Se o app perguntar "salvar?", ela fica.
