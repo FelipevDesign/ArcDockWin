@@ -46,13 +46,27 @@ const SIDEBAR: f32 = 230.0;
 const ROW: f32 = 60.0;
 /// Linhas mais baixas na página da barra do topo (cabe tudo sem rolagem).
 const ROW_COMPACT: f32 = 48.0;
-const LOOK_PAGE: usize = 1;
-const BAR_PAGE: usize = 3;
+const BAR_PAGE: usize = 1;
 const CARD_RADIUS: f32 = 10.0;
 
-/// Seções da barra lateral: nome e glifo (Segoe Fluent Icons).
-const PAGES: [(&str, u16); 6] =
-    [("Dock", 0xE71D), ("Aparência", 0xE790), ("Animações", 0xE768), ("Barra do topo", 0xE7F4), ("Ferramentas", 0xE90F), ("Geral", 0xE713)];
+/// Seções da barra lateral: nome e glifo (Segoe Fluent Icons). Cada uma junta o que mexe na
+/// mesma coisa (o dock, a barra, as janelas...), com subtítulos dentro.
+const PAGES: [(&str, u16); 6] = [
+    ("Dock", 0xE71D),
+    ("Barra do topo", 0xE7F4),
+    ("Janelas", 0xE7C4),
+    ("Ferramentas", 0xE90F),
+    ("Mouse e teclado", 0xE962),
+    ("Geral", 0xE713),
+];
+
+/// Cartões de opções extras (`extras.rs`), pelas chaves.
+fn ext_cards(cards: &[&[&str]]) -> Vec<Block> {
+    cards
+        .iter()
+        .map(|card| Block::Card(card.iter().filter_map(|k| crate::extras::index(k)).map(Row::Ext).collect()))
+        .collect()
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Opt {
@@ -60,9 +74,9 @@ enum Opt {
     Radius,
     Opacity,
     Padding,
+    SidePadding,
     Gap,
     Margin,
-    SidePadding,
     Magnify,
     MagnifySize,
     AutoHide,
@@ -232,6 +246,11 @@ fn slide(o: Opt, v: f32, reload: bool) {
             }
             changed
         }
+        Opt::Ext(i) => {
+            // As extras se aplicam sozinhas (extras::changed).
+            crate::extras::slide(i, v);
+            false
+        }
         Opt::MagnifySize => {
             let x = ((1.1 + v * 0.9) * 20.0).round() / 20.0;
             let changed = (x - config::magnify_scale()).abs() > 0.001;
@@ -239,11 +258,6 @@ fn slide(o: Opt, v: f32, reload: bool) {
                 config::set_magnify_scale(x);
             }
             changed
-        }
-        Opt::Ext(i) => {
-            // As extras se aplicam sozinhas (extras::changed).
-            crate::extras::slide(i, v);
-            false
         }
         _ => false,
     };
@@ -331,7 +345,6 @@ fn run(act: Act) {
             });
         }
         Act::Toggle(o) => toggle(o),
-        Act::Choice(i, c) => crate::extras::set_choice(i, c),
         Act::Effect(e) => {
             animcfg::set_effect(e);
             crate::minimize::config_changed();
@@ -360,6 +373,7 @@ fn run(act: Act) {
             crate::apps::import_taskbar_pins();
             crate::reload_pins();
         }
+        Act::Choice(i, c) => crate::extras::set_choice(i, c),
         Act::Slider(..) => {}
     }
 }
@@ -389,43 +403,30 @@ pub fn refresh() {
     with_win(|w| w.redraw());
 }
 
-/// Cartões de opções extras (`extras.rs`), pelas chaves.
-fn ext_cards(cards: &[&[&str]]) -> Vec<Block> {
-    cards
-        .iter()
-        .map(|card| Block::Card(card.iter().filter_map(|k| crate::extras::index(k)).map(Row::Ext).collect()))
-        .collect()
-}
-
 /// Conteúdo da seção `page`.
 fn blocks(page: usize) -> Vec<Block> {
     match page {
         0 => {
             let zoom = config::magnify();
-            let mut out = vec![Block::Card(vec![
-                Row::Slider(Opt::IconSize, "Tamanho dos ícones", value(Opt::IconSize), slider_label(Opt::IconSize), true),
-                Row::Toggle(Opt::Magnify, "Ampliação ao passar o mouse", zoom),
-                Row::Slider(
-                    Opt::MagnifySize,
-                    "Tamanho da ampliação",
-                    value(Opt::MagnifySize),
-                    format!("{}×", decimal(config::magnify_scale())),
-                    zoom,
-                ),
-                Row::Toggle(Opt::AutoHide, "Ocultar automaticamente", config::autohide()),
-                Row::Toggle(Opt::Downloads, "Mostrar Downloads", config::show_downloads()),
-                Row::Toggle(Opt::Trash, "Mostrar Lixeira", config::show_trash()),
-                Row::Toggle(Opt::Previews, "Prévia das janelas ao passar o mouse", config::window_previews()),
-                Row::Toggle(Opt::DockAllMonitors, "Mostrar Dock em todos os monitores", config::dock_all_monitors()),
-            ])];
-            out.extend(ext_cards(&[&["preview_single", "preview_close"], &["dock_fullscreen"]]));
-            out.push(Block::Label("Ícones fixados"));
-            out.extend(ext_cards(&[&["pin_heal", "pin_drop", "pin_folder_stack", "pin_profiles"]]));
-            out
-        }
-        LOOK_PAGE => {
             let slider = |o: Opt, t: &'static str| Row::Slider(o, t, value(o), slider_label(o), true);
             let mut out = vec![
+                Block::Card(vec![
+                    Row::Slider(Opt::IconSize, "Tamanho dos ícones", value(Opt::IconSize), slider_label(Opt::IconSize), true),
+                    Row::Toggle(Opt::Magnify, "Ampliação ao passar o mouse", zoom),
+                    Row::Slider(
+                        Opt::MagnifySize,
+                        "Tamanho da ampliação",
+                        value(Opt::MagnifySize),
+                        format!("{}×", decimal(config::magnify_scale())),
+                        zoom,
+                    ),
+                    Row::Toggle(Opt::AutoHide, "Ocultar automaticamente", config::autohide()),
+                    Row::Toggle(Opt::Downloads, "Mostrar Downloads", config::show_downloads()),
+                    Row::Toggle(Opt::Trash, "Mostrar Lixeira", config::show_trash()),
+                    Row::Toggle(Opt::Previews, "Prévia das janelas ao passar o mouse", config::window_previews()),
+                    Row::Toggle(Opt::DockAllMonitors, "Mostrar Dock em todos os monitores", config::dock_all_monitors()),
+                ]),
+                Block::Label("Aparência"),
                 Block::Card(vec![
                     slider(Opt::Radius, "Arredondamento dos cantos"),
                     slider(Opt::Opacity, "Opacidade do fundo"),
@@ -440,22 +441,17 @@ fn blocks(page: usize) -> Vec<Block> {
                     "Dock sempre à vista; janelas maximizadas param acima dele",
                     config::taskbar_mode(),
                 )]),
+                Block::Label("Efeitos"),
             ];
-            out.push(Block::Label("Efeitos"));
             out.extend(ext_cards(&[
                 &["fx_style", "fx_dot_level", "fx_progress"],
                 &["fx_glow", "fx_glow_level", "fx_dyncolor", "fx_dyncolor_level"],
                 &["fx_islands", "fx_islands_gap"],
+                &["preview_single", "preview_close"],
+                &["dock_fullscreen"],
             ]));
-            out
-        }
-        2 => {
-            let on = animcfg::enabled();
-            let mut out = vec![Block::Card(vec![Row::Toggle(Opt::Anim, "Animação ao minimizar janelas", on), Row::Effect(on)])];
-            out.push(Block::Label("Encaixe nas zonas"));
-            out.extend(ext_cards(&[&["zones_on", "zone_left", "zone_top", "zone_right", "zone_bottom", "zone_flash"]]));
-            out.push(Block::Label("Sombra"));
-            out.extend(ext_cards(&[&["shadow_on", "shadow_level", "shadow_soft"]]));
+            out.push(Block::Label("Ícones fixados"));
+            out.extend(ext_cards(&[&["pin_heal", "pin_drop", "pin_folder_stack", "pin_profiles"]]));
             out
         }
         BAR_PAGE => {
@@ -509,7 +505,16 @@ fn blocks(page: usize) -> Vec<Block> {
             out.extend(ext_cards(&[&["bar_net", "bar_dnd", "bar_battery_time", "bar_temp_unit"]]));
             out
         }
-        4 => {
+        2 => {
+            let on = animcfg::enabled();
+            let mut out = vec![Block::Card(vec![Row::Toggle(Opt::Anim, "Animação ao minimizar janelas", on), Row::Effect(on)])];
+            out.push(Block::Label("Encaixe nas zonas"));
+            out.extend(ext_cards(&[&["zones_on", "zone_left", "zone_top", "zone_right", "zone_bottom", "zone_flash"]]));
+            out.push(Block::Label("Sombra"));
+            out.extend(ext_cards(&[&["shadow_on", "shadow_level", "shadow_soft"]]));
+            out
+        }
+        3 => {
             let mut out = ext_cards(&[&["tool_shelf", "shelf_limit"], &["tool_clip", "clip_limit"], &["tool_picker", "picker_format"]]);
             out.push(Block::Label("Pomodoro"));
             out.extend(ext_cards(&[&["tool_timer", "timer_min", "pomo_short", "pomo_long", "pomo_rounds", "pomo_auto", "bar_focus_dnd"]]));
@@ -517,19 +522,24 @@ fn blocks(page: usize) -> Vec<Block> {
             out.extend(ext_cards(&[&["tool_music"]]));
             out
         }
+        4 => {
+            let mut out = vec![Block::Card(vec![Row::Toggle(Opt::WinKey, "Tecla Windows abre o lançador", config::win_key_launcher())])];
+            out.push(Block::Label("Pré-visualização com Espaço"));
+            out.extend(ext_cards(&[&["ql_on", "ql_ctrl", "ql_size", "ql_text_kb"]]));
+            out.push(Block::Label("Achar o cursor"));
+            out.extend(ext_cards(&[&["cur_shake", "cur_shake_size", "cur_shake_sens"]]));
+            out
+        }
         _ => {
             let mut out = vec![
                 Block::Card(vec![
                     Row::Toggle(Opt::Autostart, "Iniciar com o Windows", config::autostart()),
-                    Row::Toggle(Opt::WinKey, "Tecla Windows abre o lançador", config::win_key_launcher()),
                     Row::Toggle(Opt::AutoUpdate, "Procurar atualizações automaticamente", config::auto_update()),
                     Row::Button("Fixados da barra de tarefas do Windows", "Importar", Act::ImportPins),
                 ]),
-                Block::Label("Pré-visualização com Espaço"),
+                Block::Label("Diagnóstico"),
             ];
-            out.extend(ext_cards(&[&["ql_on", "ql_ctrl", "ql_size", "ql_text_kb"]]));
-            out.push(Block::Label("Achar o cursor"));
-            out.extend(ext_cards(&[&["cur_shake", "cur_shake_size", "cur_shake_sens"]]));
+            out.extend(ext_cards(&[&["diag_log"]]));
             out.push(Block::Label("Sobre"));
             out.push(Block::Card(vec![
                 Row::Info("ArcDockWin", format!("{} {}", tr("Versão"), env!("CARGO_PKG_VERSION"))),
@@ -615,8 +625,8 @@ impl Win {
                 }
                 Block::Card(rows) => rows,
             };
-            // Linhas mais baixas nos cartões de opções curtas (extras).
-            let compact = rows.iter().any(|r| matches!(r, Row::Ext(_)));
+            // Linhas mais baixas nos cartões de opções curtas (extras e itens da barra).
+            let compact = rows.iter().any(|r| matches!(r, Row::Ext(_) | Row::Module(..)));
             let rh = if compact { ROW_COMPACT } else { ROW } * s;
             let card = [cx, y, cw, rows.len() as f32 * rh];
             fill(&mut pm, card, CARD_RADIUS * s, pal.card);
@@ -743,6 +753,27 @@ impl Win {
                                 text(&tr(e.label), Font::Body, [lx + 14.0 * s, ry, tl - lx - 30.0 * s, rh], lead, ink);
                                 text(&crate::extras::label(i), Font::Body, [rx - vw, ry, vw, rh], trail, ink);
                             }
+                            Kind::Choice(opts) if e.key == "bar_color" => {
+                                // Cores em bolinhas; a escolhida ganha um anel.
+                                let (sw, d) = (30.0 * s, 20.0 * s);
+                                let x0 = rx - opts.len() as f32 * sw;
+                                let cur = crate::extras::choice(e.key);
+                                for k in 0..opts.len() {
+                                    let [r, g, b] = crate::extras::bar_color_rgb(k);
+                                    let cx_ = x0 + k as f32 * sw + sw / 2.0;
+                                    let r_ = [cx_ - d / 2.0, cy - d / 2.0, d, d];
+                                    let a = if on { 255 } else { 90 };
+                                    fill(&mut pm, r_, d / 2.0, [r, g, b, a]);
+                                    stroke(&mut pm, r_, d / 2.0, pal.card_line, 1.0);
+                                    if k == cur {
+                                        let ring = [r_[0] - 3.0 * s, r_[1] - 3.0 * s, d + 6.0 * s, d + 6.0 * s];
+                                        stroke(&mut pm, ring, d / 2.0 + 3.0 * s, pal.accent, 2.0 * s);
+                                    } else if on {
+                                        zones.push(Zone { r: [x0 + k as f32 * sw, ry, sw, rh], radius: 8.0 * s, act: Act::Choice(i, k) });
+                                    }
+                                }
+                                text(&tr(e.label), Font::Body, [lx + 14.0 * s, ry, x0 - lx - 22.0 * s, rh], lead, ink);
+                            }
                             Kind::Choice(opts) => {
                                 // Cada opção na largura do próprio texto (cabe o rótulo ao lado).
                                 let widths: Vec<f32> = opts.iter().map(|o| (tr(o).chars().count() as f32 * 7.2 + 26.0).max(64.0) * s).collect();
@@ -797,19 +828,6 @@ impl Win {
             }
             y += card[3] + 16.0 * s;
         }
-
-        // Realce do mouse (menos na seção atual e nos controles deslizantes) e anel do foco.
-        if let Some(z) = self.hot.and_then(|i| zones.get(i))
-            && !matches!(z.act, Act::Slider(..))
-            && z.act != Act::Page(self.page)
-        {
-            fill(&mut pm, z.r, z.radius, pal.hover);
-        }
-        if let Some(z) = self.focus.and_then(|i| zones.get(i)) {
-            let [x, y, w, h] = z.r;
-            let ink = pal.ink.map(|v| (v * 255.0) as u8);
-            stroke(&mut pm, [x - 1.0 * s, y - 1.0 * s, w + 2.0 * s, h + 2.0 * s], z.radius + 1.0 * s, ink, 2.0 * s);
-        }
         // Rolagem: o que passou para baixo do título some (a área do título fica limpa).
         self.max_scroll = (y + self.scroll - bh as f32 + 8.0 * s).max(0.0);
         let head = 64.0 * s;
@@ -833,6 +851,19 @@ impl Win {
             });
         }
         text(&tr(PAGES[self.page].0), Font::Header, [cx + 4.0 * s, 10.0 * s, cw, 48.0 * s], lead, pal.ink);
+
+        // Realce do mouse (menos na seção atual e nos controles deslizantes) e anel do foco.
+        if let Some(z) = self.hot.and_then(|i| zones.get(i))
+            && !matches!(z.act, Act::Slider(..))
+            && z.act != Act::Page(self.page)
+        {
+            fill(&mut pm, z.r, z.radius, pal.hover);
+        }
+        if let Some(z) = self.focus.and_then(|i| zones.get(i)) {
+            let [x, y, w, h] = z.r;
+            let ink = pal.ink.map(|v| (v * 255.0) as u8);
+            stroke(&mut pm, [x - 1.0 * s, y - 1.0 * s, w + 2.0 * s, h + 2.0 * s], z.radius + 1.0 * s, ink, 2.0 * s);
+        }
         self.zones = zones;
         drop(pm);
         let texts = texts.into_inner();
