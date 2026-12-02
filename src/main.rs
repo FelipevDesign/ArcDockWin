@@ -41,6 +41,7 @@ mod wallpaper;
 mod wifi;
 mod winkey;
 mod zones;
+mod progress;
 
 use std::cell::RefCell;
 use std::ffi::c_void;
@@ -433,7 +434,15 @@ impl Dock {
         let focus = self.apps.iter().position(|a| a.windows.contains(&fg));
         let items: Vec<&App> = self.apps.iter().chain(visible_stacks(&self.stacks.items)).collect();
         render::draw(&mut self.pixmap, &slots, &seps, &items, &self.m, &self.theme, self.hover, focus, self.animating);
-        self.update_glass(render::box_rect(&slots, &self.m, self.pixmap.height() as f32));
+        let rect = render::box_rect(&slots, &self.m, self.pixmap.height() as f32);
+        self.update_glass(if self.theme.minimal { None } else { rect });
+        // Ilhas: vidros separados, em coordenadas da janela de vidro.
+        if let (Some(fx), Some((bl, _, _, _))) = (&self.glass_fx, rect) {
+            let isl = render::islands(&slots, &seps, &self.m, self.pixmap.height() as f32);
+            let parts: Vec<(i32, i32)> = isl.iter().map(|&(l, _, r, _)| (l - bl, r - l)).collect();
+            let h = isl.first().map(|&(_, t, _, b)| (b - t) as f32).unwrap_or(0.0);
+            fx.set_islands(&parts, h, self.m.radius);
+        }
 
         // RGBA (tiny-skia) -> BGRA (GDI), ambos com alfa pré-multiplicado.
         let src = self.pixmap.data();
@@ -1237,6 +1246,11 @@ pub fn light_theme() -> bool {
     ok.is_ok() && value != 0
 }
 
+/// Progresso de algum app mudou: redesenha os docks.
+pub fn refresh_progress() {
+    with_docks(|d| d.redraw());
+}
+
 /// Escala do monitor principal (tamanho dos ícones nos painéis).
 pub fn panel_scale() -> f32 {
     unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() as f32 / 96.0 }
@@ -1844,6 +1858,7 @@ fn main() -> windows::core::Result<()> {
         update::start(main_hwnd);
         // Funções extras ligadas nas Configurações (desligadas não criam nada).
         zones::sync();
+        progress::sync();
         let _ = SetWinEventHook(
             EVENT_SYSTEM_FOREGROUND,
             EVENT_SYSTEM_FOREGROUND,
@@ -1915,6 +1930,7 @@ unsafe fn teardown() {
     preview::shutdown();
     tooltip::shutdown();
     minimize::shutdown();
+    progress::shutdown();
     wallpaper::shutdown();
     panel::close();
     let docks = DOCKS.with(|d| d.try_borrow_mut().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default());
