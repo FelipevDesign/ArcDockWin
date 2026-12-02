@@ -36,8 +36,18 @@ const fn s(key: &'static str, label: &'static str, min: f32, max: f32, def: f32,
     Extra { key, label, sub: "", kind: Kind::Slider { min, max, def, unit }, needs }
 }
 
+pub const STYLES: &[&str] = &["Sistema", "Escuro", "Claro", "Mínimo"];
+
 pub const EXTRAS: &[Extra] = &[
+    Extra { key: "fx_style", label: "Estilo do fundo", sub: "", kind: Kind::Choice(STYLES), needs: "" },
+    t("fx_glow", "Luz sob o app em foco", "Um brilho suave no indicador"),
+    s("fx_glow_level", "Intensidade da luz", 10.0, 100.0, 40.0, "%", "fx_glow"),
+    t("fx_dyncolor", "Cor dinâmica na borda", "Usa a cor do ícone do app em foco"),
+    s("fx_dyncolor_level", "Intensidade da cor", 10.0, 100.0, 35.0, "%", "fx_dyncolor"),
+    t("fx_islands", "Dock em ilhas", "Separa os grupos onde há separadores"),
+    s("fx_islands_gap", "Espaço entre as ilhas", 4.0, 40.0, 12.0, "px", "fx_islands"),
     s("fx_dot_level", "Opacidade dos indicadores", 20.0, 100.0, 100.0, "%", ""),
+    t("fx_progress", "Progresso nos ícones", "A barrinha de download, cópia ou exportação dos apps"),
     t("dock_fullscreen", "Não mostrar o dock em tela cheia", "Jogos, vídeos e F11: a borda de baixo não chama o dock"),
     t("preview_single", "Prévia também com uma janela só", "Como na barra do Windows; sem ela, só com duas ou mais"),
     t("preview_close", "Fechar janelas pela prévia", "Um X aparece na miniatura ao passar o mouse"),
@@ -151,7 +161,10 @@ pub fn set_choice(i: usize, c: usize) {
 /// Aplica a mudança da opção `key` em quem depende dela.
 pub fn changed(key: &str) {
     match key.split('_').next().unwrap_or("") {
-        "fx" => crate::apply_settings(false),
+        "fx" => {
+            crate::progress::sync();
+            crate::apply_settings(false);
+        }
         "zones" | "zone" | "shadow" => crate::zones::sync(),
         _ => {}
     }
