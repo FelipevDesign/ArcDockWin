@@ -7,7 +7,7 @@ on:
     - cron: "23 12 * * *" # 09:23 em São Paulo
   workflow_dispatch:
   push:
-    branches: [instagram-separado]
+    branches: [minha-versao-principal]
     paths: [".github/workflows/sync-upstream.yml"]
 
 concurrency:
@@ -18,7 +18,7 @@ permissions:
 
 env:
   UPSTREAM: claudsondouglas/ArcDockWin
-  BRANCH: instagram-separado
+  BRANCH: minha-versao-principal
 
 jobs:
   build:

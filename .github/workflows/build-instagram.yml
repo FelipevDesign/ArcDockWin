@@ -1,9 +1,9 @@
-# Compila o .exe a cada envio para o branch instagram-separado e guarda como artefato.
+# Compila o .exe a cada envio para o branch minha-versao-principal e guarda como artefato.
 name: Build Instagram
 
 on:
   push:
-    branches: [instagram-separado]
+    branches: [minha-versao-principal]
   workflow_dispatch:
 
 permissions:
