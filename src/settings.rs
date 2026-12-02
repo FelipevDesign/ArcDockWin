@@ -51,8 +51,8 @@ const BAR_PAGE: usize = 3;
 const CARD_RADIUS: f32 = 10.0;
 
 /// Seções da barra lateral: nome e glifo (Segoe Fluent Icons).
-const PAGES: [(&str, u16); 5] =
-    [("Dock", 0xE71D), ("Aparência", 0xE790), ("Animações", 0xE768), ("Barra do topo", 0xE7F4), ("Geral", 0xE713)];
+const PAGES: [(&str, u16); 6] =
+    [("Dock", 0xE71D), ("Aparência", 0xE790), ("Animações", 0xE768), ("Barra do topo", 0xE7F4), ("Ferramentas", 0xE90F), ("Geral", 0xE713)];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Opt {
@@ -419,6 +419,8 @@ fn blocks(page: usize) -> Vec<Block> {
                 Row::Toggle(Opt::DockAllMonitors, "Mostrar Dock em todos os monitores", config::dock_all_monitors()),
             ])];
             out.extend(ext_cards(&[&["preview_single", "preview_close"], &["dock_fullscreen"]]));
+            out.push(Block::Label("Ícones fixados"));
+            out.extend(ext_cards(&[&["pin_heal", "pin_drop", "pin_folder_stack", "pin_profiles"]]));
             out
         }
         LOOK_PAGE => {
@@ -490,6 +492,14 @@ fn blocks(page: usize) -> Vec<Block> {
                     Row::Toggle(Opt::ClockDate, "Mostrar a data", config::clock_date()),
                 ]),
             ]
+        }
+        4 => {
+            let mut out = ext_cards(&[&["tool_shelf", "shelf_limit"], &["tool_clip", "clip_limit"], &["tool_picker", "picker_format"]]);
+            out.push(Block::Label("Pomodoro"));
+            out.extend(ext_cards(&[&["tool_timer", "timer_min", "pomo_short", "pomo_long", "pomo_rounds", "pomo_auto"]]));
+            out.push(Block::Label("Música"));
+            out.extend(ext_cards(&[&["tool_music"]]));
+            out
         }
         _ => {
             let mut out = vec![

@@ -67,6 +67,23 @@ pub const EXTRAS: &[Extra] = &[
     t("ql_ctrl", "Usar Ctrl+Espaço", "Em vez de só Espaço"),
     s("ql_size", "Tamanho da janela", 40.0, 95.0, 72.0, "%", "ql_on"),
     s("ql_text_kb", "Limite para texto", 64.0, 4096.0, 1024.0, "KB", "ql_on"),
+    t("pin_heal", "Corrigir atalhos quando um app atualiza", "Acha a versão nova na mesma pasta"),
+    t("pin_drop", "Soltar arquivos no dock", "Sobre um app: abre com ele. Fora dos ícones: fixa"),
+    t("pin_folder_stack", "Pastas fixadas abrem como pilha", "Mostra o conteúdo acima do ícone"),
+    t("pin_profiles", "Separar perfis do mesmo app", "Ex.: dois perfis do Claude, cada um no seu ícone"),
+    t("tool_shelf", "Prateleira", "Guarda arquivos de passagem (só o caminho)"),
+    s("shelf_limit", "Itens na prateleira", 5.0, 50.0, 20.0, "", "tool_shelf"),
+    t("tool_clip", "Histórico da área de transferência", "Só texto, na memória; nada vai para o disco"),
+    s("clip_limit", "Itens no histórico", 10.0, 100.0, 30.0, "", "tool_clip"),
+    t("tool_picker", "Coletor de cores", "Clique na ferramenta e depois em qualquer ponto da tela"),
+    Extra { key: "picker_format", label: "Formato copiado", sub: "", kind: Kind::Choice(&["HEX", "RGB"]), needs: "tool_picker" },
+    t("tool_timer", "Pomodoro", "Foco e pausas em ciclos, com o tempo no ícone"),
+    s("timer_min", "Foco", 5.0, 90.0, 25.0, "min", "tool_timer"),
+    s("pomo_short", "Pausa curta", 1.0, 30.0, 5.0, "min", "tool_timer"),
+    s("pomo_long", "Pausa longa", 5.0, 60.0, 15.0, "min", "tool_timer"),
+    s("pomo_rounds", "Focos até a pausa longa", 2.0, 8.0, 4.0, "", "tool_timer"),
+    Extra { key: "pomo_auto", label: "Começar a próxima fase sozinho", sub: "", kind: Kind::Toggle, needs: "tool_timer" },
+    t("tool_music", "Música ao lado do dock", "Capa, controles e a barra da faixa num quadro à parte"),
 ];
 
 /// Liga/desliga que começam ligados.
@@ -173,6 +190,16 @@ pub fn changed(key: &str) {
             crate::apply_settings(false);
         }
         "cur" => crate::shake::sync(),
+        "tool" | "shelf" | "clip" | "picker" | "timer" | "pomo" => {
+            crate::clipboard::sync();
+            crate::tools::sync();
+            crate::apply_settings(false);
+            crate::musicbar::sync();
+        }
+        "pin" => {
+            crate::reload_pins();
+            crate::apply_settings(false);
+        }
         "zones" | "zone" | "shadow" => crate::zones::sync(),
         "ql" => crate::quicklook::sync(),
         _ => {}
