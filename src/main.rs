@@ -3,6 +3,7 @@
 mod animcfg;
 mod apps;
 mod attention;
+mod clipboard;
 mod colordb;
 mod config;
 mod control;
@@ -16,6 +17,7 @@ mod guard;
 mod i18n;
 mod keyboard;
 mod launcher;
+mod log;
 mod media;
 mod minimize;
 mod panel;
@@ -34,6 +36,7 @@ mod tray;
 mod update;
 mod overflow;
 mod volume;
+mod wallpaper;
 mod wifi;
 mod winkey;
 
@@ -55,7 +58,7 @@ use windows::core::BOOL;
 use windows::Win32::Foundation::{FALSE, TRUE};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_DWORD, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW};
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW};
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, GetDpiForSystem, MDT_EFFECTIVE_DPI,
     SetProcessDpiAwarenessContext,
@@ -1181,7 +1184,27 @@ pub fn light_theme() -> bool {
 }
 
 /// Cor de destaque do Windows (no registro vem como ABGR).
-fn accent_color() -> Option<[u8; 4]> {
+pub fn accent_color() -> Option<[u8; 4]> {
+    // A paleta de destaque do Windows (8 tons, do mais claro ao mais escuro): os apps nativos usam
+    // o "claro 2" no tema escuro e o "escuro 1" no claro. O AccentColor do DWM pode estar preto
+    // (cor da barra de título) mesmo com outro destaque escolhido, então fica só de reserva.
+    let mut pal = [0u8; 32];
+    let mut size = pal.len() as u32;
+    let ok = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent"),
+            w!("AccentPalette"),
+            RRF_RT_REG_BINARY,
+            None,
+            Some(pal.as_mut_ptr() as *mut c_void),
+            Some(&mut size),
+        )
+    };
+    if ok.is_ok() && size >= 32 {
+        let i = if light_theme() { 4 } else { 1 } * 4;
+        return Some([pal[i], pal[i + 1], pal[i + 2], 255]);
+    }
     let mut value: u32 = 0;
     let mut size = size_of::<u32>() as u32;
     let ok = unsafe {
@@ -1329,6 +1352,7 @@ unsafe fn context_menu(hwnd: HWND, target: Option<(String, String, bool, Vec<HWN
 
         let cmd = cmd.0 as usize;
         if cmd == MENU_QUIT {
+            log::line("saída pelo menu (Sair)");
             let _ = DestroyWindow(hwnd);
             return;
         }
@@ -1607,29 +1631,25 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 });
                 DefWindowProcW(hwnd, msg, wp, lp)
             }
+            // Sem tratar, o DefWindowProc destrói a janela e o dock sai: fica no log quem pediu.
+            WM_CLOSE => {
+                log::line("WM_CLOSE recebido (outro programa pediu para fechar o dock)");
+                DefWindowProcW(hwnd, msg, wp, lp)
+            }
             WM_ENDSESSION => {
-                if wp.0 != 0 && !SHUTTING_DOWN.swap(true, Ordering::AcqRel) {
-                    with_docks(|d| d.appbar_remove());
-                    tray::stop();
-                    topbar::shutdown();
-                    taskbar::restore();
-                    preview::shutdown();
-                    tooltip::shutdown();
-                    minimize::shutdown();
+                if wp.0 != 0 && !SHUTTING_DOWN.load(Ordering::Acquire) {
+                    log::line("fim da sessão do Windows (desligar, reiniciar ou sair)");
+                    // O Windows pode terminar o processo assim que o handler retornar.
+                    teardown();
+                    PostQuitMessage(0);
                 }
                 LRESULT(0)
             }
             WM_DESTROY => {
                 if !REBUILDING_DOCKS.load(Ordering::Acquire)
-                    && !SHUTTING_DOWN.swap(true, Ordering::AcqRel)
+                    && !SHUTTING_DOWN.load(Ordering::Acquire)
                 {
-                    with_docks(|d| d.appbar_remove());
-                    tray::stop();
-                    topbar::shutdown();
-                    taskbar::restore();
-                    preview::shutdown();
-                    tooltip::shutdown();
-                    minimize::shutdown();
+                    log::line("janela do dock destruída: saindo");
                     PostQuitMessage(0);
                 }
                 LRESULT(0)
@@ -1700,7 +1720,7 @@ unsafe extern "system" fn glass_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
 use windows::Win32::Foundation::HINSTANCE;
 
 fn main() -> windows::core::Result<()> {
-    if guard::run_if_requested() {
+    if guard::run_if_requested() || wallpaper::preview_if_requested() {
         return Ok(());
     }
     i18n::initialize();
@@ -1712,8 +1732,10 @@ fn main() -> windows::core::Result<()> {
         // Uma cópia só.
         let _single = windows::Win32::System::Threading::CreateMutexW(None, true, w!("ArcDockWin.Single"))?;
         if windows::Win32::Foundation::GetLastError() == windows::Win32::Foundation::ERROR_ALREADY_EXISTS {
+            log::line("outra cópia já está aberta: esta sai");
             return Ok(());
         }
+        log::line(&format!("início (versão {})", env!("CARGO_PKG_VERSION")));
 
         let hinst: HINSTANCE = GetModuleHandleW(None)?.into();
         register(hinst, w!("ArcDockWinGlass"), Some(glass_proc))?;
@@ -1736,6 +1758,8 @@ fn main() -> windows::core::Result<()> {
             .filter_map(|(monitor, bounds, primary)| create_dock(monitor, bounds, primary))
             .collect();
         if docks.is_empty() {
+            log::line("nenhum dock criado (nenhum monitor ou janela recusada): saindo");
+            teardown();
             return Ok(());
         }
         let main_hwnd = docks
@@ -1752,6 +1776,8 @@ fn main() -> windows::core::Result<()> {
             topbar::create();
             start_tray();
         }
+        wallpaper::apply();
+        wallpaper::prewarm();
         minimize::init();
         winkey::config_changed();
         launcher::preload();
@@ -1789,11 +1815,11 @@ fn main() -> windows::core::Result<()> {
         // Parado: espera mensagens. Animando: um quadro por atualização da tela (DwmFlush
         // espera o próximo quadro do compositor), na taxa do monitor (60, 120, 144 Hz...).
         let mut msg = MSG::default();
-        loop {
+        'pump: loop {
             if docks_animating() || minimize::busy() {
                 while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                     if msg.message == WM_QUIT {
-                        return Ok(());
+                        break 'pump;
                     }
                     let _ = TranslateMessage(&msg);
                     DispatchMessageW(&msg);
@@ -1809,6 +1835,30 @@ fn main() -> windows::core::Result<()> {
                 DispatchMessageW(&msg);
             }
         }
+        teardown();
     }
     Ok(())
+}
+
+/// Desmonta as janelas que ainda estão nas `thread_local` enquanto o processo está de pé.
+/// Sem isso, elas só caíam no fim do `ExitProcess`, na limpeza das `thread_local`, e destruir
+/// janelas ali derruba o processo (0xC000000D no ntdll): toda saída virava um travamento.
+unsafe fn teardown() {
+    if SHUTTING_DOWN.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    with_docks(|d| d.appbar_remove());
+    tray::stop();
+    topbar::destroy();
+    taskbar::restore();
+    preview::shutdown();
+    tooltip::shutdown();
+    minimize::shutdown();
+    wallpaper::shutdown();
+    panel::close();
+    let docks = DOCKS.with(|d| d.try_borrow_mut().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default());
+    docks.into_iter().for_each(dispose_dock);
+    topbar::reset_shared_d2d();
+    glass::shutdown();
+    log::line("saída limpa");
 }
