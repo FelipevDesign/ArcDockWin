@@ -345,6 +345,25 @@ pub struct Cell {
     pub style: CellStyle,
     /// Com id, a célula é clicável → [`Event::Click`].
     pub id: Option<u32>,
+    /// Pontinhos embaixo do número (até 3), um por bit: cor de [`mark_color`] (ex.: dias com
+    /// compromisso, um por agenda).
+    pub marks: u8,
+}
+
+/// Cor do pontinho `i` de [`Cell::marks`]: o primeiro na cor de destaque (trocada por um azul
+/// quando ela some no fundo, como um destaque preto no tema escuro), os outros fixos.
+pub(crate) fn mark_color(i: u32, accent: [u8; 4]) -> [u8; 4] {
+    let lum = (0.2126 * accent[0] as f32 + 0.7152 * accent[1] as f32 + 0.0722 * accent[2] as f32) / 255.0;
+    let light = crate::light_theme();
+    let first = if (!light && lum < 0.3) || (light && lum > 0.85) { [66, 150, 245, 255] } else { accent };
+    match i % 6 {
+        0 => first,
+        1 => [234, 134, 0, 255],
+        2 => [16, 163, 98, 255],
+        3 => [200, 60, 160, 255],
+        4 => [120, 90, 220, 255],
+        _ => [0, 160, 190, 255],
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -356,6 +375,10 @@ pub enum CellStyle {
     Dim,
     /// Círculo na cor de destaque (ex.: hoje).
     Accent,
+    /// Contorno na cor de destaque (ex.: o dia escolhido).
+    Selected,
+    /// Aba escolhida: texto forte e um traço curto na cor de destaque embaixo.
+    Tab,
 }
 
 fn localize_widgets(widgets: &mut [Widget]) {
@@ -425,6 +448,10 @@ pub trait PanelContent {
     }
     /// `true` abre centralizado sob o item (ex.: calendário sob a hora); `false` alinha à direita.
     fn centered(&self) -> bool {
+        false
+    }
+    /// `true` alinha a borda esquerda do painel à do item (itens na ponta esquerda da barra).
+    fn left_aligned(&self) -> bool {
         false
     }
     /// `true` abre acima do item (itens do dock, na base da tela); `false` abre abaixo.
@@ -1091,7 +1118,12 @@ impl Panel {
         self.fields.retain(|f| ids.contains(&f.id));
         for &id in &ids {
             if !self.fields.iter().any(|f| f.id == id) {
-                self.fields.push(Field { id, text: Vec::new(), cursor: 0 });
+                let text: Vec<u16> = PREFILL
+                    .with_borrow_mut(|p| p.iter().position(|(i, _)| *i == id).map(|k| p.remove(k).1))
+                    .map(|t| t.encode_utf16().collect())
+                    .unwrap_or_default();
+                let cursor = text.len();
+                self.fields.push(Field { id, text, cursor });
                 if self.focus.is_none_or(|f| !ids.contains(&f)) {
                     self.focus = Some(id);
                 }
@@ -1118,7 +1150,9 @@ impl Panel {
 
         // Posição: borda direita na do item (ou centro no centro), sem sair da área de trabalho.
         let side = (8.0 * s) as i32;
-        let want = if self.content.centered() {
+        let want = if self.content.left_aligned() {
+            self.item.left
+        } else if self.content.centered() {
             (self.item.left + self.item.right - self.w) / 2
         } else {
             self.item.right - self.w
@@ -1719,14 +1753,36 @@ impl Panel {
                         if c.style == CellStyle::Accent {
                             fill(&mut pm, mx - r, my - r, 2.0 * r, 2.0 * r, r, pal.accent);
                         }
+                        if c.style == CellStyle::Tab {
+                            let (tw, th) = (16.0 * s, 3.0 * s);
+                            fill(&mut pm, mx - tw / 2.0, cy + ch - th - 1.0 * s, tw, th, th / 2.0, pal.accent);
+                        }
+                        if c.style == CellStyle::Selected
+                            && let Some(path) = rounded_rect(mx - r + 0.75 * s, my - r + 0.75 * s, 2.0 * r - 1.5 * s, 2.0 * r - 1.5 * s, r)
+                        {
+                            let stroke = Stroke { width: 1.5 * s, ..Default::default() };
+                            pm.stroke_path(&path, &paint(pal.accent), &stroke, tf, None);
+                        }
+                        if c.marks != 0 {
+                            let bits: Vec<u32> = (0..8).filter(|b| c.marks & (1 << b) != 0).take(3).collect();
+                            let (dr, gap) = (2.0 * s, 5.5 * s);
+                            let dy = my + 11.0 * s;
+                            let x0 = mx - gap * (bits.len() as f32 - 1.0) / 2.0;
+                            for (k, b) in bits.iter().enumerate() {
+                                let col = if c.style == CellStyle::Accent { pal.on_accent().map(|v| (v * 255.0) as u8) } else { mark_color(*b, pal.accent) };
+                                let dx = x0 + k as f32 * gap;
+                                fill(&mut pm, dx - dr, dy - dr, 2.0 * dr, 2.0 * dr, dr, col);
+                            }
+                        }
                         if let Some(cid) = c.id {
                             zones.push(Zone { x: mx - r, y: my - r, w: 2.0 * r, h: 2.0 * r, radius: r, kind: ZoneKind::Click(cid) });
                         }
                         let (font, color) = match c.style {
                             CellStyle::Header => (Font::Small, pal.dim),
-                            CellStyle::Normal => (Font::Body, pal.ink),
+                            CellStyle::Normal | CellStyle::Selected => (Font::Body, pal.ink),
                             CellStyle::Dim => (Font::Body, pal.dim),
                             CellStyle::Accent => (Font::Bold, pal.on_accent()),
+                            CellStyle::Tab => (Font::Bold, pal.ink),
                         };
                         texts.push(mk(&c.text, font, [cx, cy, cw, ch], DWRITE_TEXT_ALIGNMENT_CENTER, color));
                     }
@@ -2185,6 +2241,19 @@ fn outside(prev_fg: HWND) -> bool {
         }
         true
     }
+}
+
+thread_local! {
+    /// Texto inicial de campos que ainda vão aparecer ([`prefill`]).
+    static PREFILL: RefCell<Vec<(u32, String)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Dá um texto inicial ao campo `id` do próximo painel (antes de abrir).
+pub fn prefill(id: u32, text: &str) {
+    PREFILL.with_borrow_mut(|p| {
+        p.retain(|(i, _)| *i != id);
+        p.push((id, text.to_string()));
+    });
 }
 
 /// Fecha o painel aberto, se houver. Seguro de chamar de dentro de [`PanelContent::event`].
