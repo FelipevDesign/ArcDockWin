@@ -145,6 +145,9 @@ struct Win {
     text: Text,
     buf: Option<Buffer>,
     page: usize,
+    /// Rolagem do conteúdo da seção (px já na escala) e o máximo dela.
+    scroll: f32,
+    max_scroll: f32,
     zones: Vec<Zone>,
     hot: Option<usize>,
     pressed: Option<usize>,
@@ -326,7 +329,12 @@ fn toggle(o: Opt) {
 fn run(act: Act) {
     match act {
         Act::Page(i) => {
-            with_win(|w| w.page = i);
+            with_win(|w| {
+                if w.page != i {
+                    w.scroll = 0.0;
+                }
+                w.page = i;
+            });
         }
         Act::Toggle(o) => toggle(o),
         Act::Choice(i, c) => crate::extras::set_choice(i, c),
@@ -495,20 +503,27 @@ fn blocks(page: usize) -> Vec<Block> {
                 ]),
             ]
         }
-        _ => vec![
-            Block::Card(vec![
-                Row::Toggle(Opt::Autostart, "Iniciar com o Windows", config::autostart()),
-                Row::Toggle(Opt::WinKey, "Tecla Windows abre o lançador", config::win_key_launcher()),
-                Row::Toggle(Opt::AutoUpdate, "Procurar atualizações automaticamente", config::auto_update()),
-                Row::Button("Fixados da barra de tarefas do Windows", "Importar", Act::ImportPins),
-            ]),
-            Block::Label("Sobre"),
-            Block::Card(vec![
+        _ => {
+            let mut out = vec![
+                Block::Card(vec![
+                    Row::Toggle(Opt::Autostart, "Iniciar com o Windows", config::autostart()),
+                    Row::Toggle(Opt::WinKey, "Tecla Windows abre o lançador", config::win_key_launcher()),
+                    Row::Toggle(Opt::AutoUpdate, "Procurar atualizações automaticamente", config::auto_update()),
+                    Row::Button("Fixados da barra de tarefas do Windows", "Importar", Act::ImportPins),
+                ]),
+                Block::Label("Pré-visualização com Espaço"),
+            ];
+            out.extend(ext_cards(&[&["ql_on", "ql_ctrl", "ql_size", "ql_text_kb"]]));
+            out.push(Block::Label("Achar o cursor"));
+            out.extend(ext_cards(&[&["cur_shake", "cur_shake_size", "cur_shake_sens"]]));
+            out.push(Block::Label("Sobre"));
+            out.push(Block::Card(vec![
                 Row::Info("ArcDockWin", format!("{} {}", tr("Versão"), env!("CARGO_PKG_VERSION"))),
                 update_row(),
                 Row::Link("Repositório", "github.com/claudsondouglas/ArcDockWin"),
-            ]),
-        ],
+            ]));
+            out
+        }
     }
 }
 
@@ -545,9 +560,9 @@ impl Win {
                 pm.stroke_path(&p, &paint(c), &Stroke { width, ..Default::default() }, tf, None);
             }
         };
-        let mut texts: Vec<TextOp> = Vec::new();
+        let texts: RefCell<Vec<TextOp>> = RefCell::new(Vec::new());
         let mut text = |t: &str, font: Font, rect: [f32; 4], align: DWRITE_TEXT_ALIGNMENT, color: [f32; 4]| {
-            texts.push(TextOp { text: t.encode_utf16().collect(), font, rect, align, color, wrap: false, clip: None });
+            texts.borrow_mut().push(TextOp { text: t.encode_utf16().collect(), font, rect, align, color, wrap: false, clip: None });
         };
         let glyph = |g: u16| String::from_utf16_lossy(&[g]);
         let (lead, trail, center) = (DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_ALIGNMENT_CENTER);
@@ -569,8 +584,9 @@ impl Win {
         // Conteúdo: título da seção e cartões.
         let (cx, cr) = (side + 8.0 * s, bw as f32 - 28.0 * s);
         let cw = cr - cx;
-        text(&tr(PAGES[self.page].0), Font::Header, [cx + 4.0 * s, 10.0 * s, cw, 48.0 * s], lead, pal.ink);
-        let mut y = 72.0 * s;
+        let side_texts = texts.borrow().len();
+        let side_zones = zones.len();
+        let mut y = 72.0 * s - self.scroll;
         for block in blocks(self.page) {
             let rows = match block {
                 Block::Label(t) => {
@@ -585,7 +601,9 @@ impl Win {
                 }
                 Block::Card(rows) => rows,
             };
-            let rh = if self.page == BAR_PAGE { ROW_COMPACT } else { ROW } * s;
+            // Linhas mais baixas nos cartões de opções curtas (extras).
+            let compact = rows.iter().any(|r| matches!(r, Row::Ext(_)));
+            let rh = if compact { ROW_COMPACT } else { ROW } * s;
             let card = [cx, y, cw, rows.len() as f32 * rh];
             fill(&mut pm, card, CARD_RADIUS * s, pal.card);
             stroke(&mut pm, [cx + 0.5, y + 0.5, cw - 1.0, card[3] - 1.0], CARD_RADIUS * s - 0.5, pal.card_line, 1.0);
@@ -778,8 +796,32 @@ impl Win {
             let ink = pal.ink.map(|v| (v * 255.0) as u8);
             stroke(&mut pm, [x - 1.0 * s, y - 1.0 * s, w + 2.0 * s, h + 2.0 * s], z.radius + 1.0 * s, ink, 2.0 * s);
         }
+        // Rolagem: o que passou para baixo do título some (a área do título fica limpa).
+        self.max_scroll = (y + self.scroll - bh as f32 + 8.0 * s).max(0.0);
+        let head = 64.0 * s;
+        if self.scroll > 0.0 {
+            let x0 = (side as usize).min(bw as usize);
+            let data = pm.data_mut();
+            for row in 0..(head as usize).min(bh as usize) {
+                let start = (row * bw as usize + x0) * 4;
+                let end = (row + 1) * bw as usize * 4;
+                data[start..end].fill(0);
+            }
+            let mut k = 0;
+            texts.borrow_mut().retain(|t| {
+                k += 1;
+                k <= side_texts || t.rect[1] + t.rect[3] / 2.0 >= head
+            });
+            let mut k = 0;
+            zones.retain(|z| {
+                k += 1;
+                k <= side_zones || z.r[1] + z.r[3] / 2.0 >= head
+            });
+        }
+        text(&tr(PAGES[self.page].0), Font::Header, [cx + 4.0 * s, 10.0 * s, cw, 48.0 * s], lead, pal.ink);
         self.zones = zones;
         drop(pm);
+        let texts = texts.into_inner();
         self.text.draw(memdc, bw, bh, &texts);
         unsafe {
             let _ = InvalidateRect(Some(self.hwnd), None, false);
@@ -955,6 +997,8 @@ pub fn open() {
             text,
             buf: None,
             page: 0,
+            scroll: 0.0,
+            max_scroll: 0.0,
             zones: Vec::new(),
             hot: None,
             pressed: None,
@@ -985,6 +1029,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 LRESULT(0)
             }
             WM_ERASEBKGND => LRESULT(1),
+            WM_MOUSEWHEEL => {
+                let steps = ((wp.0 >> 16) as u16 as i16) as f32 / WHEEL_DELTA as f32;
+                with_win(|w| {
+                    let next = (w.scroll - steps * 64.0 * w.scale).clamp(0.0, w.max_scroll);
+                    if next != w.scroll {
+                        w.scroll = next;
+                        w.hot = None;
+                        w.redraw();
+                    }
+                });
+                LRESULT(0)
+            }
             WM_MOUSEMOVE => {
                 let (x, slide_to) = (lp, with_win(|w| w.drag_value(w.hit(lp).0)).flatten());
                 if let Some((o, v)) = slide_to {

@@ -42,6 +42,9 @@ mod wifi;
 mod winkey;
 mod zones;
 mod progress;
+mod peek;
+mod quicklook;
+mod shake;
 
 use std::cell::RefCell;
 use std::ffi::c_void;
@@ -1793,6 +1796,10 @@ unsafe extern "system" fn glass_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
 use windows::Win32::Foundation::HINSTANCE;
 
 fn main() -> windows::core::Result<()> {
+    // Janela de pré-visualização: processo à parte, que sai ao fechar (quicklook.rs).
+    if peek::run_if_requested() {
+        return Ok(());
+    }
     if guard::run_if_requested() || wallpaper::preview_if_requested() {
         return Ok(());
     }
@@ -1859,6 +1866,8 @@ fn main() -> windows::core::Result<()> {
         // Funções extras ligadas nas Configurações (desligadas não criam nada).
         zones::sync();
         progress::sync();
+        quicklook::sync();
+        shake::sync();
         let _ = SetWinEventHook(
             EVENT_SYSTEM_FOREGROUND,
             EVENT_SYSTEM_FOREGROUND,
@@ -1931,6 +1940,7 @@ unsafe fn teardown() {
     tooltip::shutdown();
     minimize::shutdown();
     progress::shutdown();
+    shake::shutdown();
     wallpaper::shutdown();
     panel::close();
     let docks = DOCKS.with(|d| d.try_borrow_mut().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default());
