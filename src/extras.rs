@@ -60,6 +60,13 @@ pub const EXTRAS: &[Extra] = &[
     t("shadow_on", "Sombra extra na janela encaixada", "Desenhada pelo dock, atrás da janela"),
     s("shadow_level", "Intensidade da sombra", 5.0, 100.0, 35.0, "%", "shadow_on"),
     s("shadow_soft", "Suavidade da sombra", 4.0, 60.0, 22.0, "px", "shadow_on"),
+    t("cur_shake", "Sacudir o mouse aumenta o cursor", "Feche o Shake to Find Cursor antes, para não brigarem"),
+    s("cur_shake_size", "Tamanho ao sacudir", 150.0, 500.0, 300.0, "%", "cur_shake"),
+    s("cur_shake_sens", "Sensibilidade", 1.0, 10.0, 5.0, "", "cur_shake"),
+    t("ql_on", "Pré-visualizar com Espaço", "No Explorador; pausa enquanto o Peek estiver aberto"),
+    t("ql_ctrl", "Usar Ctrl+Espaço", "Em vez de só Espaço"),
+    s("ql_size", "Tamanho da janela", 40.0, 95.0, 72.0, "%", "ql_on"),
+    s("ql_text_kb", "Limite para texto", 64.0, 4096.0, 1024.0, "KB", "ql_on"),
 ];
 
 /// Liga/desliga que começam ligados.
@@ -165,7 +172,9 @@ pub fn changed(key: &str) {
             crate::progress::sync();
             crate::apply_settings(false);
         }
+        "cur" => crate::shake::sync(),
         "zones" | "zone" | "shadow" => crate::zones::sync(),
+        "ql" => crate::quicklook::sync(),
         _ => {}
     }
 }
