@@ -97,3 +97,17 @@ Se o ideal for dividir, uma ordem sugerida de PRs menores seria: (1) painéis e 
 ## Capturas de tela
 
 As imagens ficam em `docs/screenshots/` (dock, páginas de Configurações, módulos e painéis), geradas com dados genéricos.
+
+## Consumo de memória e CPU
+
+Medido no Windows 11 (dois monitores, um deles 4K), 75 s depois de abrir, sem painel aberto, somando o dock e o vigia que o reinicia. Versão nova com os 9 PRs juntos; original é a v0.5.0.
+
+| Versão | Memória em uso | Memória privada | CPU parado |
+|---|---|---|---|
+| Original v0.5.0 | 87,0 MB | 34,5 MB | 0 % |
+| Nova, tudo desligado (padrão) | 81,0 MB | 26,5 MB | 0 % |
+| Nova, principais funções ligadas | 85,1 MB | 27,6 MB | 0 % |
+
+Em uso (principais funções ligadas): parado 88,0 MB (27,3 privada); com painel aberto, de 94 a 102 MB (30 a 35 privada); 20 s depois de fechar, volta a 91–92 (28). Abrir e fechar todos os painéis 6 vezes seguidas terminou em 92,3 (28,9). A pré-visualização com Espaço é um processo à parte (39,4 MB aberta, 7,3 privada) e some ao fechar. Com 100 textos no histórico da área de transferência: 93,5 (29,8).
+
+Limites: uma máquina, uma rodada por versão; não medi uso de dias nem a música ao lado do dock. O `.exe` da v0.5.0 está no ramo `arquivos-de-teste` do fork, ao lado da versão de teste.
