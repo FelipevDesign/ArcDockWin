@@ -44,6 +44,9 @@ mod tint;
 mod tooltip;
 mod topbar;
 mod tray;
+mod topextra;
+mod peripherals;
+mod toolbox;
 mod update;
 mod overflow;
 mod volume;
@@ -2235,6 +2238,7 @@ unsafe fn teardown() {
     minimize::shutdown();
     progress::shutdown();
     shake::shutdown();
+    brightness::restore_all();
     wallpaper::shutdown();
     panel::close();
     let docks = DOCKS.with(|d| d.try_borrow_mut().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default());

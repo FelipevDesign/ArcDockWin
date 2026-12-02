@@ -491,24 +491,40 @@ fn blocks(page: usize) -> Vec<Block> {
                     Row::Module(*s, up, down)
                 })
                 .collect();
-            vec![
+            let mut out = vec![
                 Block::Card(vec![
                     Row::ToggleSub(Opt::TopbarEnabled, "Mostrar barra superior", "Desligar economiza memória e CPU", true),
                     Row::Toggle(Opt::AllMonitors, "Mostrar em todos os monitores", config::bar_all_monitors()),
                 ]),
-                Block::Preview,
-                Block::Card(rows),
-                Block::Card(vec![
-                    Row::Toggle(Opt::Clock24, "Relógio em 24 horas", config::clock_24h()),
-                    Row::Toggle(Opt::ClockSeconds, "Mostrar segundos", config::clock_seconds()),
-                    Row::Toggle(Opt::ClockDate, "Mostrar a data", config::clock_date()),
-                ]),
-            ]
+                Block::Label("Visual"),
+            ];
+            out.extend(ext_cards(&[
+                &["bar_style", "bar_color", "bar_opacity", "bar_blur", "bar_line", "bar_radius"],
+                &["bar_ink", "bar_shadow", "bar_dyncolor", "bar_autohide"],
+                &["bar_app_menus"],
+            ]));
+            out.push(Block::Label("Itens da barra"));
+            out.push(Block::Preview);
+            out.push(Block::Card(rows));
+            out.push(Block::Label("Relógio e calendário"));
+            out.push(Block::Card(vec![
+                Row::Toggle(Opt::Clock24, "Relógio em 24 horas", config::clock_24h()),
+                Row::Toggle(Opt::ClockSeconds, "Mostrar segundos", config::clock_seconds()),
+                Row::Toggle(Opt::ClockDate, "Mostrar a data", config::clock_date()),
+                Row::Info(
+                    "Agenda (link iCal)",
+                    crate::i18n::tr(if crate::topextra::has_ical() { "Conectada" } else { "Conecte no calendário do relógio" }),
+                ),
+            ]));
+            out.extend(ext_cards(&[&["bar_world", "bar_event_alert"]]));
+            out.push(Block::Label("Recursos"));
+            out.extend(ext_cards(&[&["bar_net", "bar_dnd", "bar_battery_time", "bar_temp_unit"]]));
+            out
         }
         4 => {
             let mut out = ext_cards(&[&["tool_shelf", "shelf_limit"], &["tool_clip", "clip_limit"], &["tool_picker", "picker_format"]]);
             out.push(Block::Label("Pomodoro"));
-            out.extend(ext_cards(&[&["tool_timer", "timer_min", "pomo_short", "pomo_long", "pomo_rounds", "pomo_auto"]]));
+            out.extend(ext_cards(&[&["tool_timer", "timer_min", "pomo_short", "pomo_long", "pomo_rounds", "pomo_auto", "bar_focus_dnd"]]));
             out.push(Block::Label("Música"));
             out.extend(ext_cards(&[&["tool_music"]]));
             out
