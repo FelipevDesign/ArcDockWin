@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod animcfg;
+mod lifelog;
 mod apps;
 mod attention;
 mod colordb;
@@ -43,10 +44,10 @@ mod taskbar;
 mod tint;
 mod tooltip;
 mod topbar;
-mod tray;
 mod topextra;
 mod peripherals;
 mod toolbox;
+mod tray;
 mod update;
 mod overflow;
 mod volume;
@@ -2097,6 +2098,40 @@ fn main() -> windows::core::Result<()> {
     if guard::run_if_requested() || wallpaper::preview_if_requested() {
         return Ok(());
     }
+    lifelog::install();
+    lifelog::line("iniciando");
+    let r = run();
+    match &r {
+        Ok(()) => lifelog::line("saiu"),
+        Err(e) => lifelog::line(&format!("saiu com erro: {e}")),
+    }
+    r
+}
+
+/// Aberto logo depois de ligar o PC (pela lista de inicialização): espera a área de trabalho
+/// do Windows ficar pronta (até 90 s), senão o dock nasce sem monitor nem barra para esconder.
+fn wait_for_shell() {
+    let boot = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() } < 10 * 60 * 1000;
+    if !boot {
+        return;
+    }
+    let ready = || unsafe { FindWindowW(w!("Shell_TrayWnd"), None).is_ok() && FindWindowW(w!("Progman"), None).is_ok() };
+    for i in 0..180 {
+        if ready() {
+            if i > 0 {
+                lifelog::line(&format!("área de trabalho pronta depois de {} s", i / 2));
+                // Um respiro para o Explorador terminar de montar a barra e os monitores.
+                std::thread::sleep(std::time::Duration::from_secs(2));
+            }
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    lifelog::line("a área de trabalho não ficou pronta em 90 s; seguindo assim mesmo");
+}
+
+fn run() -> windows::core::Result<()> {
+    wait_for_shell();
     i18n::initialize();
     update::after_update();
     unsafe {
@@ -2123,19 +2158,33 @@ fn main() -> windows::core::Result<()> {
             config::set_pins_imported();
         }
         taskbar::hide();
-        let mut monitors = display_monitors();
-        if !config::dock_all_monitors() {
-            monitors.retain(|(_, _, primary)| *primary);
+        // Logo depois de ligar, monitor ou vidro podem ainda não estar prontos: tenta por 60 s.
+        let mut docks: Vec<Dock> = Vec::new();
+        for attempt in 0..30 {
+            let mut monitors = display_monitors();
+            if !config::dock_all_monitors() {
+                monitors.retain(|(_, _, primary)| *primary);
+            }
+            let found = monitors.len();
+            docks = monitors
+                .into_iter()
+                .filter_map(|(monitor, bounds, primary)| create_dock(monitor, bounds, primary))
+                .collect();
+            if !docks.is_empty() {
+                if attempt > 0 {
+                    lifelog::line(&format!("dock criado na tentativa {}", attempt + 1));
+                }
+                break;
+            }
+            lifelog::line(&format!("não deu para criar o dock ({found} monitor(es)); tentando de novo"));
+            std::thread::sleep(std::time::Duration::from_secs(2));
         }
-        let docks: Vec<Dock> = monitors
-            .into_iter()
-            .filter_map(|(monitor, bounds, primary)| create_dock(monitor, bounds, primary))
-            .collect();
         if docks.is_empty() {
             log::line("nenhum dock criado (nenhum monitor ou janela recusada): saindo");
             teardown();
             return Ok(());
         }
+        lifelog::line("aberto");
         let main_hwnd = docks
             .iter()
             .find(|dock| dock.primary)
@@ -2151,18 +2200,22 @@ fn main() -> windows::core::Result<()> {
             start_tray();
         }
         wallpaper::apply();
-        wallpaper::prewarm();
+        // Miniaturas da galeria (placa de vídeo + memória): só para quem usa o plano de
+        // fundo animado; os outros as geram ao abrir a galeria.
+        if wallpaper::current_name().is_some() {
+            wallpaper::prewarm();
+        }
         minimize::init();
         winkey::config_changed();
         launcher::preload();
         autostart();
         update::start(main_hwnd);
         // Funções extras ligadas nas Configurações (desligadas não criam nada).
-        zones::sync();
-        progress::sync();
         clipboard::sync();
         tools::sync();
+        zones::sync();
         quicklook::sync();
+        progress::sync();
         shake::sync();
         with_docks(|d| drop_target(d.hwnd));
         let _ = SetWinEventHook(

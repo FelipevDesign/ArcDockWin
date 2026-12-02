@@ -49,6 +49,7 @@ pub const EXTRAS: &[Extra] = &[
     t("preview_single", "Prévia também com uma janela só", "Como na barra do Windows; sem ela, só com duas ou mais"),
     t("preview_close", "Fechar janelas pela prévia", "Um X aparece na miniatura ao passar o mouse"),
     // Atalhos
+    t("diag_log", "Registro de diagnóstico", "Anota no arcdockwin.log por que o dock não abriu ou travou"),
     t("pin_heal", "Corrigir atalhos quando um app atualiza", "Acha a versão nova na mesma pasta"),
     t("pin_drop", "Soltar arquivos no dock", "Sobre um app: abre com ele. Fora dos ícones: fixa"),
     t("pin_folder_stack", "Pastas fixadas abrem como pilha", "Mostra o conteúdo acima do ícone"),
@@ -147,7 +148,7 @@ pub fn bar_color_rgb(i: usize) -> [u8; 3] {
 
 /// Liga/desliga que começam ligados.
 /// Só o que já era o comportamento antes das opções (esconder o dock em tela cheia).
-const DEFAULT_ON: &[&str] = &["dock_fullscreen"];
+const DEFAULT_ON: &[&str] = &["dock_fullscreen", "diag_log"];
 
 
 pub fn index(key: &str) -> Option<usize> {
