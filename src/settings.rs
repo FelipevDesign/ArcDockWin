@@ -254,6 +254,7 @@ fn toggle(o: Opt) {
         Opt::LiquidGlass => {
             config::set_liquid_glass(!config::liquid_glass());
             crate::apply_settings(false);
+            crate::topbar::settings_changed();
         }
         Opt::TopbarEnabled => crate::set_topbar_enabled(!config::topbar_enabled()),
         Opt::DockAllMonitors => {
