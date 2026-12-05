@@ -769,34 +769,6 @@ struct CoverSearch {
 /// Marca `hit` e para a busca na primeira janela visível que encosta no retângulo.
 /// Tela cheia = a janela cobre o monitor todo. Uma maximizada também passa das bordas
 /// (as bordas invisíveis de redimensionar), por isso fica de fora.
-fn covers_monitor(r: RECT, monitor: RECT, zoomed: bool) -> bool {
-    !zoomed && r.left <= monitor.left && r.top <= monitor.top && r.right >= monitor.right && r.bottom >= monitor.bottom
-}
-
-#[cfg(test)]
-mod fullscreen_tests {
-    use super::*;
-
-    const MON: RECT = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
-
-    #[test]
-    fn jogo_em_tela_cheia_conta() {
-        assert!(covers_monitor(MON, MON, false));
-    }
-
-    #[test]
-    fn maximizada_nao_conta() {
-        let r = RECT { left: -8, top: -8, right: 1928, bottom: 1088 };
-        assert!(!covers_monitor(r, MON, true));
-    }
-
-    #[test]
-    fn janela_menor_e_outro_monitor_nao_contam() {
-        assert!(!covers_monitor(RECT { left: 100, top: 100, right: 1200, bottom: 900 }, MON, false));
-        assert!(!covers_monitor(RECT { left: 1920, top: 0, right: 3840, bottom: 1080 }, MON, false));
-    }
-}
-
 unsafe extern "system" fn cover_proc(hwnd: HWND, lp: LPARAM) -> BOOL {
     unsafe {
         let s = &mut *(lp.0 as *mut CoverSearch);
@@ -834,6 +806,36 @@ unsafe extern "system" fn cover_proc(hwnd: HWND, lp: LPARAM) -> BOOL {
         }
         s.hit = true;
         FALSE
+    }
+}
+
+/// Tela cheia cobre o monitor inteiro. Uma janela maximizada passa das bordas
+/// invisíveis de redimensionamento, por isso não conta.
+fn covers_monitor(r: RECT, monitor: RECT, zoomed: bool) -> bool {
+    !zoomed && r.left <= monitor.left && r.top <= monitor.top && r.right >= monitor.right && r.bottom >= monitor.bottom
+}
+
+#[cfg(test)]
+mod fullscreen_tests {
+    use super::*;
+
+    const MON: RECT = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+
+    #[test]
+    fn jogo_em_tela_cheia_conta() {
+        assert!(covers_monitor(MON, MON, false));
+    }
+
+    #[test]
+    fn maximizada_nao_conta() {
+        let r = RECT { left: -8, top: -8, right: 1928, bottom: 1088 };
+        assert!(!covers_monitor(r, MON, true));
+    }
+
+    #[test]
+    fn janela_menor_e_outro_monitor_nao_contam() {
+        assert!(!covers_monitor(RECT { left: 100, top: 100, right: 1200, bottom: 900 }, MON, false));
+        assert!(!covers_monitor(RECT { left: 1920, top: 0, right: 3840, bottom: 1080 }, MON, false));
     }
 }
 
