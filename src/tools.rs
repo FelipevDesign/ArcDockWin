@@ -58,10 +58,9 @@ pub fn enabled() -> Vec<&'static str> {
         .collect()
 }
 
-/// As ferramentas estão na barra do topo?
+/// As ferramentas estão na barra do topo (barra ligada e módulo Ferramentas ligado).
 pub fn in_topbar() -> bool {
-    // O módulo Ferramentas da barra do topo chega em outro PR; por enquanto elas ficam no dock.
-    false
+    crate::config::topbar_enabled() && crate::config::module_on(crate::config::Module::Tools)
 }
 
 pub fn is_tool(source: &str) -> bool {
@@ -327,6 +326,7 @@ unsafe extern "system" fn tick(_: HWND, _: u32, _: usize, _: u32) {
     if changed {
         crate::refresh_tools();
         crate::musicbar::update();
+        crate::topbar::tools_changed();
     }
     if changed || panel::is_open("timer") {
         panel::refresh();
@@ -412,8 +412,11 @@ fn start_phase(phase: Phase) {
         p.paused = None;
         p.waiting = None;
     }
+    // Não incomodar só durante o foco.
+    crate::topextra::focus_timer(phase == Phase::Focus);
     sync();
     crate::refresh_tools();
+    crate::topbar::tools_changed();
 }
 
 /// Fase acabou: conta o foco, escolhe a próxima e começa sozinha ou espera.
@@ -441,6 +444,7 @@ fn finish_phase() {
     if done == Phase::Focus {
         count_focus();
     }
+    crate::topextra::focus_timer(false);
     unsafe {
         let _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONASTERISK);
     }
@@ -448,6 +452,9 @@ fn finish_phase() {
         start_phase(next);
     } else {
         crate::refresh_tools();
+        crate::topbar::tools_changed();
+        // Avisa embaixo da barra (ou no dock) perguntando se começa a próxima.
+        crate::topbar::open_tools_panel();
     }
 }
 
@@ -458,8 +465,10 @@ fn stop_timer() {
         p.waiting = None;
         p.round = 0;
     }
+    crate::topextra::focus_timer(false);
     sync();
     crate::refresh_tools();
+    crate::topbar::tools_changed();
 }
 
 fn pause_timer() {
@@ -471,6 +480,7 @@ fn pause_timer() {
         }
     }
     crate::refresh_tools();
+    crate::topbar::tools_changed();
 }
 
 /// Pula para a próxima fase (o foco pulado não conta).
@@ -1012,6 +1022,17 @@ fn toggle_panel(key: &'static str, anchor: POINT, make: impl FnOnce() -> Box<dyn
         return;
     }
     panel::toggle(key, anchor_rect(anchor), make);
+}
+
+/// Pomodoro rodando: (fase, minutos que faltam, progresso 0..1) para a barra do topo.
+pub fn pomo_bar() -> Option<(Phase, u64, f32)> {
+    pomo_status().map(|(ph, left, frac, _)| (ph, left.as_secs().div_ceil(60), frac))
+}
+
+/// Ícone de Ferramentas da barra do topo: o painel com abas abre embaixo dele.
+pub fn bar_open(item: RECT) {
+    FROM_BAR.set(true);
+    panel::toggle("ferramentas", item, || Box::new(crate::toolbox::ToolsPanel::new()));
 }
 
 pub fn click(source: &str, anchor: POINT) {
