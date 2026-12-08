@@ -38,11 +38,23 @@ const fn s(key: &'static str, label: &'static str, min: f32, max: f32, def: f32,
 
 pub const EXTRAS: &[Extra] = &[
     s("fx_dot_level", "Opacidade dos indicadores", 20.0, 100.0, 100.0, "%", ""),
+    t("dock_fullscreen", "Não mostrar o dock em tela cheia", "Jogos, vídeos e F11: a borda de baixo não chama o dock"),
+    t("preview_single", "Prévia também com uma janela só", "Como na barra do Windows; sem ela, só com duas ou mais"),
+    t("preview_close", "Fechar janelas pela prévia", "Um X aparece na miniatura ao passar o mouse"),
+    t("zones_on", "Zona ao arrastar com Shift", "Desligue o FancyZones antes, para não brigarem"),
+    s("zone_left", "Margem esquerda", 0.0, 300.0, 31.0, "px", "zones_on"),
+    s("zone_top", "Margem de cima", 0.0, 300.0, 1.0, "px", "zones_on"),
+    s("zone_right", "Margem direita", 0.0, 300.0, 25.0, "px", "zones_on"),
+    s("zone_bottom", "Margem de baixo", 0.0, 300.0, 32.0, "px", "zones_on"),
+    s("zone_flash", "Destaque da zona", 5.0, 60.0, 18.0, "%", "zones_on"),
+    t("shadow_on", "Sombra extra na janela encaixada", "Desenhada pelo dock, atrás da janela"),
+    s("shadow_level", "Intensidade da sombra", 5.0, 100.0, 35.0, "%", "shadow_on"),
+    s("shadow_soft", "Suavidade da sombra", 4.0, 60.0, 22.0, "px", "shadow_on"),
 ];
 
 /// Liga/desliga que começam ligados.
-/// Só o que já era o comportamento antes das opções; as demais começam desligadas.
-const DEFAULT_ON: &[&str] = &[];
+/// Só o que já era o comportamento antes das opções (esconder o dock em tela cheia); as demais começam desligadas.
+const DEFAULT_ON: &[&str] = &["dock_fullscreen"];
 
 
 pub fn index(key: &str) -> Option<usize> {
@@ -138,7 +150,9 @@ pub fn set_choice(i: usize, c: usize) {
 
 /// Aplica a mudança da opção `key` em quem depende dela.
 pub fn changed(key: &str) {
-    if key.starts_with("fx_") {
-        crate::apply_settings(false);
+    match key.split('_').next().unwrap_or("") {
+        "fx" => crate::apply_settings(false),
+        "zones" | "zone" | "shadow" => crate::zones::sync(),
+        _ => {}
     }
 }

@@ -40,6 +40,7 @@ mod volume;
 mod wallpaper;
 mod wifi;
 mod winkey;
+mod zones;
 
 use std::cell::RefCell;
 use std::ffi::c_void;
@@ -624,7 +625,7 @@ impl Dock {
         let now = Instant::now();
         // App em tela cheia (jogo, vídeo, F11) no monitor do dock: nem a borda nem o modo
         // barra de tarefas revelam o dock, como a barra do Windows (e a barra de cima).
-        let fullscreen = self.fullscreen_app();
+        let fullscreen = crate::extras::on("dock_fullscreen") && self.fullscreen_app();
         // Com a pilha da Downloads aberta o dock fica à vista (como no macOS).
         // Modo barra de tarefas: sempre à vista, como a barra do Windows.
         if (!fullscreen
@@ -769,8 +770,6 @@ struct CoverSearch {
 }
 
 /// Marca `hit` e para a busca na primeira janela visível que encosta no retângulo.
-/// Tela cheia = a janela cobre o monitor todo. Uma maximizada também passa das bordas
-/// (as bordas invisíveis de redimensionar), por isso fica de fora.
 unsafe extern "system" fn cover_proc(hwnd: HWND, lp: LPARAM) -> BOOL {
     unsafe {
         let s = &mut *(lp.0 as *mut CoverSearch);
@@ -1238,6 +1237,11 @@ pub fn light_theme() -> bool {
     ok.is_ok() && value != 0
 }
 
+/// Escala do monitor principal (tamanho dos ícones nos painéis).
+pub fn panel_scale() -> f32 {
+    unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() as f32 / 96.0 }
+}
+
 /// Cor de destaque do Windows (no registro vem como ABGR).
 pub fn accent_color() -> Option<[u8; 4]> {
     // A paleta de destaque do Windows (8 tons, do mais claro ao mais escuro): os apps nativos usam
@@ -1500,13 +1504,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
             WM_MOUSEMOVE => {
-                // App com 2+ janelas sob o mouse: a prévia delas abre depois de uma pequena espera.
+                // App com janelas abertas sob o mouse (2+, ou 1 com a opção ligada): a prévia delas abre depois de uma pequena espera.
                 let preview_target = with_dock(hwnd, |d| {
                     if d.drag.busy() {
                         return None;
                     }
                     let i = d.hit(mouse_x(lp))?;
-                    let app = d.apps.get(i).filter(|a| a.windows.len() >= 2)?;
+                    let app = d.apps.get(i).filter(|a| a.windows.len() >= preview::min_windows())?;
                     Some(preview::Target { key: app.key.clone(), windows: app.windows.clone(), anchor: d.menu_anchor(i)? })
                 })
                 .flatten();
@@ -1838,6 +1842,8 @@ fn main() -> windows::core::Result<()> {
         launcher::preload();
         autostart();
         update::start(main_hwnd);
+        // Funções extras ligadas nas Configurações (desligadas não criam nada).
+        zones::sync();
         let _ = SetWinEventHook(
             EVENT_SYSTEM_FOREGROUND,
             EVENT_SYSTEM_FOREGROUND,

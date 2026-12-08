@@ -398,7 +398,7 @@ fn blocks(page: usize) -> Vec<Block> {
     match page {
         0 => {
             let zoom = config::magnify();
-            vec![Block::Card(vec![
+            let mut out = vec![Block::Card(vec![
                 Row::Slider(Opt::IconSize, "Tamanho dos ícones", value(Opt::IconSize), slider_label(Opt::IconSize), true),
                 Row::Toggle(Opt::Magnify, "Ampliação ao passar o mouse", zoom),
                 Row::Slider(
@@ -413,7 +413,9 @@ fn blocks(page: usize) -> Vec<Block> {
                 Row::Toggle(Opt::Trash, "Mostrar Lixeira", config::show_trash()),
                 Row::Toggle(Opt::Previews, "Prévia das janelas ao passar o mouse", config::window_previews()),
                 Row::Toggle(Opt::DockAllMonitors, "Mostrar Dock em todos os monitores", config::dock_all_monitors()),
-            ])]
+            ])];
+            out.extend(ext_cards(&[&["preview_single", "preview_close"], &["dock_fullscreen"]]));
+            out
         }
         LOOK_PAGE => {
             let slider = |o: Opt, t: &'static str| Row::Slider(o, t, value(o), slider_label(o), true);
@@ -443,7 +445,12 @@ fn blocks(page: usize) -> Vec<Block> {
         }
         2 => {
             let on = animcfg::enabled();
-            vec![Block::Card(vec![Row::Toggle(Opt::Anim, "Animação ao minimizar janelas", on), Row::Effect(on)])]
+            let mut out = vec![Block::Card(vec![Row::Toggle(Opt::Anim, "Animação ao minimizar janelas", on), Row::Effect(on)])];
+            out.push(Block::Label("Encaixe nas zonas"));
+            out.extend(ext_cards(&[&["zones_on", "zone_left", "zone_top", "zone_right", "zone_bottom", "zone_flash"]]));
+            out.push(Block::Label("Sombra"));
+            out.extend(ext_cards(&[&["shadow_on", "shadow_level", "shadow_soft"]]));
+            out
         }
         BAR_PAGE => {
             // Desligada, a barra não existe: só o interruptor (e o aviso sobre a bandeja).
